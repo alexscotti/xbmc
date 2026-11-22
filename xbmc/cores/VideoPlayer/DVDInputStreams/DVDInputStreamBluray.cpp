@@ -1239,6 +1239,14 @@ void CDVDInputStreamBluray::ProcessEvent() {
 
   case BD_EVENT_READ_ERROR:
     CLog::Log(LOGERROR, "CDVDInputStreamBluray - BD_EVENT_READ_ERROR");
+    // param 0: a read failed and libbluray skipped past it (1: a unit read
+    // but broken, dropped at no cost). Say so once per damaged area.
+    if (m_event.param == 0 && !m_readErrorRun)
+    {
+      m_readErrorRun = true;
+      CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Warning, "Blu-ray",
+                                            "Read error, skipping damaged area");
+    }
     break;
 
   case BD_EVENT_ENCRYPTED:
@@ -1943,6 +1951,7 @@ int CDVDInputStreamBluray::Read(uint8_t* buf, int buf_size)
 {
   int result = 0;
   m_bdjPresentationWait = false;
+  m_readErrorWait = false;
   m_dispTimeBeforeRead = static_cast<int>((bd_tell_time(m_bd) / 90));
   if (m_demuxerOpening && m_demuxerOpenTime < 0)
     m_demuxerOpenTime = m_dispTimeBeforeRead;
@@ -2056,11 +2065,25 @@ int CDVDInputStreamBluray::Read(uint8_t* buf, int buf_size)
         m_bdjEndOfTitleRead = false;
         m_bdjEndSeq = 0;
         m_bdjAtPlaylistEnd = false;
+        m_readErrorRun = false;
       }
 
       const uint32_t event = m_event.event;
+      const uint32_t eventParam = m_event.param;
       ProcessEvent();
       m_carryAtRead = false;
+
+      // A failed read of a damaged disc: libbluray has skipped past it, and
+      // the next read is the drive's next attempt, up to ~10 s each. Back to
+      // the player loop between attempts (NextStream answers RETRY), so Stop,
+      // a seek past the damage and the player's messages are handled instead
+      // of waiting inside this Read() for the whole damaged area. Not while
+      // the demuxer opens: an open handed no data fails its format probe.
+      if (result == 0 && event == BD_EVENT_READ_ERROR && eventParam == 0 && !m_demuxerOpening)
+      {
+        m_readErrorWait = true;
+        return 0;
+      }
 
       // nothing to read and nothing happened: the reader is waiting on the
       // BD-J application (end of playlist, no playlist)
@@ -2131,6 +2154,8 @@ int CDVDInputStreamBluray::Read(uint8_t* buf, int buf_size)
   else
   {
     result = bd_read(m_bd, buf, buf_size);
+    if (result > 0)
+      m_readErrorRun = false;
     while (bd_get_event(m_bd, &m_event))
     {
       // Direct playlist playback never holds; a seamless playitem seam still
@@ -3216,6 +3241,14 @@ CDVDInputStream::ENextStream CDVDInputStreamBluray::NextStream()
   if (m_bdjPresentationWait)
   {
     m_bdjPresentationWait = false;
+    return NEXTSTREAM_RETRY;
+  }
+
+  // The read came back empty after a read error (see Read): nothing to open,
+  // read again after the player's loop.
+  if (m_readErrorWait)
+  {
+    m_readErrorWait = false;
     return NEXTSTREAM_RETRY;
   }
 

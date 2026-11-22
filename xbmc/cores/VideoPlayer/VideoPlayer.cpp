@@ -2822,8 +2822,10 @@ void CVideoPlayer::Process()
         // late, dropped - and the menu stayed black.
         // Blu-ray only: PVR and DVD inputs answer RETRY mid-stream while they
         // wait for data, where a drain would flush a running decoder.
+        // Not while a damaged disc is being skipped (InReadErrorRun): the
+        // stream goes on after the damage, it is not at its end.
         if (++m_inputRetryPolls >= 3 && m_inputDrainArmed && m_pInputBluray &&
-            m_CurrentVideo.id >= 0 &&
+            !m_pInputBluray->InReadErrorRun() && m_CurrentVideo.id >= 0 &&
             m_CurrentVideo.syncState == IDVDStreamPlayer::SYNC_INSYNC)
         {
           m_inputDrainArmed = false;

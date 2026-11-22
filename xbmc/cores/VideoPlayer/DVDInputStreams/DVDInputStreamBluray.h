@@ -466,6 +466,9 @@ public:
   /* raw inputs for VideoPlayer.DiscMenuSignals (VideoPlayer::UpdatePlayState):
    * whether the title is BD-J, and the playlist being read */
   bool IsBdjTitlePlaying() const { return IsBdjTitle(); }
+  /* libbluray reported a failed read (a damaged disc) and no data has been
+   * read since: the player waits on the input, not at the end of a stream */
+  bool InReadErrorRun() const { return m_readErrorRun; }
   // an HDMV pop-up menu model (BD_EVENT_POPUP): graphics over the content
   bool IsPopupMenuModel() const { return m_popupAvailable; }
   int GetCurrentPlaylist() const
@@ -615,6 +618,14 @@ protected:
    * the player runs its loop (messages, sync, caching, the timeline) and
    * reads again, instead of opening a new segment. Cleared by every Read(). */
   bool m_bdjPresentationWait = false;
+  /* the last Read() returned no data because libbluray's read failed (it
+   * skipped past the damaged area, BD_EVENT_READ_ERROR): NextStream() answers
+   * RETRY, so the player runs its loop (Stop, seeks, messages) between the
+   * drive's attempts, each up to ~10 s, instead of waiting inside one Read()
+   * for the whole damaged area. Cleared by every Read(). */
+  bool m_readErrorWait = false;
+  /* a read error and no data since; set in ProcessEvent */
+  bool m_readErrorRun = false;
   uint32_t m_bdjStampedSeq = 0;
   /* the BD-J application seeked or started another playlist since the hold
    * was taken (see ClassifyStreamQueue); set in ProcessEvent, cleared when a
