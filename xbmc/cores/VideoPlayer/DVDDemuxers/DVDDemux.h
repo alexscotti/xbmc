@@ -210,7 +210,7 @@ public:
 
   std::string GetStreamType() const;
 
-  int m_3dSubtitlePlane = 0;
+  int m_3dSubtitlePlane = -1; // -1: no offset sequence
 };
 
 class CDemuxStreamTeletext : public CDemuxStream

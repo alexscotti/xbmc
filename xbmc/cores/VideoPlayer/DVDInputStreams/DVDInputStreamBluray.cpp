@@ -3719,7 +3719,7 @@ int CDVDInputStreamBluray::Get3dSubtitlePlane(uint16_t pid)
     }
   }
 
-  return 0;
+  return -1;
 }
 
 bool CDVDInputStreamBluray::OpenNextStream()
