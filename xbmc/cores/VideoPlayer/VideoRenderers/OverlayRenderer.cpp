@@ -30,6 +30,7 @@
 #include "windowing/WinSystem.h"
 
 #include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <utility>
 
@@ -74,12 +75,13 @@ CRenderer::~CRenderer()
   Flush();
 }
 
-void CRenderer::AddOverlay(std::shared_ptr<CDVDOverlay> o, double pts, int index)
+void CRenderer::AddOverlay(std::shared_ptr<CDVDOverlay> o, double pts, int index, int depth)
 {
   std::unique_lock lock(m_section);
 
   SElement   e;
   e.pts = pts;
+  e.depth = depth;
   e.overlay_dvd = std::move(o);
   m_buffers[index].push_back(e);
 }
@@ -217,7 +219,7 @@ void CRenderer::Render(int idx, float depth)
         continue;
 
       if (!(hdrComposite && o->m_isHDROverlay))
-        Render(o.get());
+        Render(o.get(), o->m_isPGS ? e.depth : 0);
     }
   }
 
@@ -259,7 +261,7 @@ void CRenderer::RenderHDROverlays(int idx)
                                                              stereoView, m_stereomode))
         continue;
 
-      Render(o.get());
+      Render(o.get(), o->m_isPGS ? e.depth : 0);
     }
   }
 
@@ -289,7 +291,7 @@ bool CRenderer::HasHDROverlays(int idx) const
   return false;
 }
 
-void CRenderer::Render(COverlay* o)
+void CRenderer::Render(COverlay* o, int subtitleDepth)
 {
   SRenderState state;
   state.x = o->m_x;
@@ -299,6 +301,7 @@ void CRenderer::Render(COverlay* o)
 
   COverlay::EPosition pos = o->m_pos;
   COverlay::EAlign align = o->m_align;
+  float depthScale = 1.0f;
 
   if (pos == COverlay::POSITION_RELATIVE)
   {
@@ -324,6 +327,7 @@ void CRenderer::Render(COverlay* o)
       scale_y = m_rv.Height();
       scale_w = ratio;
       scale_h = ratio;
+      depthScale = ratio;
     }
     else if (align == COverlay::ALIGN_VIDEO)
     {
@@ -367,13 +371,14 @@ void CRenderer::Render(COverlay* o)
       state.y *= scale_y;
       state.width *= scale_x;
       state.height *= scale_y;
+      depthScale = scale_x;
 
       state.x += m_rd.x1;
       state.y += m_rd.y1;
     }
   }
 
-  state.x += GetStereoscopicDepth(o->m_pgsSubtitle, o->m_3dSubtitleDepth);
+  state.x += GetStereoscopicDepth(static_cast<int>(std::lround(subtitleDepth * depthScale)));
 
   // Symphony: a video processor after the box shows part of the frame only
   // (windowing/SymphonyVisible.h). A subtitle that would land outside it - in
@@ -651,6 +656,7 @@ void CRenderer::PrepareOverlays(int idx)
   }
 
   int nImageSpu = 0;
+  int pgsDepth = m_prevPgsDepth;
   for (auto& e : m_buffers[idx])
   {
     // Clear last frame's cached output; libass may have invalidated the
@@ -673,6 +679,8 @@ void CRenderer::PrepareOverlays(int idx)
       nImageSpu++;
       if (o.m_textureid == 0)
         doMarkDirty = true;
+      if (o.IsOverlayType(DVDOVERLAY_TYPE_IMAGE) && static_cast<CDVDOverlayImage&>(o).m_isPGS)
+        pgsDepth = e.depth;
       continue;
     }
 
@@ -814,6 +822,11 @@ void CRenderer::PrepareOverlays(int idx)
   if (nImageSpu != m_prevImageSpuCount)
     doMarkDirty = true;
   m_prevImageSpuCount = nImageSpu;
+
+  // MVC: the depth can change from picture to picture under the same subtitle
+  if (pgsDepth != m_prevPgsDepth)
+    doMarkDirty = true;
+  m_prevPgsDepth = pgsDepth;
 
   if (doMarkDirty)
     MarkDirty();

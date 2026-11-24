@@ -453,30 +453,27 @@ void ConvertPQPaletteToSRGB(std::vector<uint32_t>& palette)
   }
 }
 
-int GetStereoscopicDepth(bool isPgs, int subtitleDepth)
+int GetStereoscopicDepth(int subtitleDepth)
 {
-  auto stereo_mode = CServiceBroker::GetWinSystem()->GetGfxContext().GetStereoMode();
+  CGraphicContext& gfx = CServiceBroker::GetWinSystem()->GetGfxContext();
+  const RenderStereoMode stereoMode = gfx.GetStereoMode();
 
-  if (stereo_mode == RenderStereoMode::MONO ||
-      stereo_mode == RenderStereoMode::OFF)
-  {
-    // 2D display, so there's no subtitle depth
+  // 2D display, so there's no subtitle depth
+  if (stereoMode == RenderStereoMode::MONO || stereoMode == RenderStereoMode::OFF)
     return 0;
-  }
 
   // get configured depth
-  int depth = CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(CSettings::SETTING_SUBTITLES_STEREOSCOPICDEPTH);
+  int depth = CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
+      CSettings::SETTING_SUBTITLES_STEREOSCOPICDEPTH);
 
-  // in case of MVC playback and PGS subtitles, use the subtitle depth info additionally to the configured one
-  if(stereo_mode == RenderStereoMode::HARDWAREBASED && isPgs)
-  {
+  // the depth the disc gives its subtitles comes on top of the configured one
+  if (stereoMode == RenderStereoMode::HARDWAREBASED ||
+      stereoMode == RenderStereoMode::SPLIT_VERTICAL ||
+      stereoMode == RenderStereoMode::SPLIT_HORIZONTAL)
     depth += subtitleDepth;
-  }
 
   // correct depth according to the current left/right eye view
-  return depth * (CServiceBroker::GetWinSystem()->GetGfxContext().GetStereoView() == RenderStereoView::LEFT
-               ? 1
-               : -1);
+  return depth * (gfx.GetStereoView() == RenderStereoView::LEFT ? 1 : -1);
 }
 
-}
+} // namespace OVERLAY
