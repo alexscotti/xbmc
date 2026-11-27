@@ -7,6 +7,7 @@
  */
 
 #include "WinSystemAmlogic.h"
+#include "SymphonyLayer.h"
 
 #include <string.h>
 #include <float.h>
@@ -517,11 +518,19 @@ bool CWinSystemAmlogic::InitWindowSystem()
   CLog::Log(LOGDEBUG,"CWinSystemAmlogic: Sending SIGUSR1 to 'splash-image'");
   std::system("killall -s SIGUSR1 splash-image &> /dev/null");
 
+  // The Symphony GUI's frames, shown on the overlay OSD plane (SymphonyLayer.h).
+  if (!m_symphonyLayer && GetDRMDeviceFd() >= 0 && GetDRMCrtcId())
+  {
+    m_symphonyLayer = std::make_unique<CSymphonyLayer>(GetDRMDeviceFd(), GetDRMCrtcId());
+    m_symphonyLayer->Create();
+  }
+
   return CWinSystemBase::InitWindowSystem();
 }
 
 bool CWinSystemAmlogic::DestroyWindowSystem()
 {
+  m_symphonyLayer.reset();
   auto settingsComponent = CServiceBroker::GetSettingsComponent();
   if (settingsComponent)
     settingsComponent->GetSettings()->GetSettingsManager()->UnregisterCallback(this);

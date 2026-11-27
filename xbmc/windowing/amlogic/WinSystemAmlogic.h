@@ -24,6 +24,8 @@
 
 class IDispResource;
 
+class CSymphonyLayer;
+
 class CWinSystemAmlogic : public CWinSystemBase, public ISettingCallback
 {
 public:
@@ -87,6 +89,7 @@ protected:
   bool m_hotplug_mode_switch{false};
   bool m_presentationReady{false};
   bool m_nativeGUI;
+  std::unique_ptr<CSymphonyLayer> m_symphonyLayer;
   static std::unique_ptr<CAMLDisplay> m_amlDisplay;
   std::unique_ptr<CAMLGBMUtils> m_amlGBMUtils{nullptr};
   std::unique_ptr<KODI::UTILS::EGL::CEGLFence> m_eglFence{nullptr};
