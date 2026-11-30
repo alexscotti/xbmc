@@ -3529,6 +3529,20 @@ void CAMLCodec::CheckDvWire()
     return;
   }
 
+  // Source direct's colour space, lost the same way: a plug-in mode set after
+  // an HDMI reconnect decides 4:4:4 itself. The window update's mode set finds
+  // the mode unchanged and commits the format on its own.
+  if (m_sdWireTries < 3 && !aml_dv_core_outputs_dv() && aml_source_direct_wire_mismatch())
+  {
+    ++m_sdWireTries;
+    const RESOLUTION res = CServiceBroker::GetWinSystem()->GetGfxContext().GetVideoResolution();
+    CLog::Log(LOGINFO, "CAMLCodec::CheckDvWire: Source direct's colour space is not on the "
+              "link - requesting a window update to put it back");
+    CServiceBroker::GetAppMessenger()->PostMsg(TMSG_SETVIDEORESOLUTION, res, 1);
+    m_dvWireNextCheck = now + std::chrono::seconds(10);
+    return;
+  }
+
   if (!aml_dv_core_outputs_dv() || !aml_dv_wire_format_mismatch())
     return;
 

@@ -218,6 +218,9 @@ private:
   // core is outputting DV. See CheckDvWire.
   void CheckDvWire();
   std::chrono::steady_clock::time_point m_dvWireNextCheck{};
+  // Source direct format re-applies this stream (CheckDvWire): three, then stop
+  // asking, so a link that will not take it can never become a re-train loop.
+  int m_sdWireTries = 0;
   // This stream opened on the native DV branch (a DV display): it must reach the
   // sink as DV. See CheckDvWire.
   bool            m_dvNativeWanted = false;

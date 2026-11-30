@@ -604,6 +604,81 @@ static void aml_dv_publish_follow_source_mode(bool dvEnabled)
 // correct, so the mode-string skip keeps working exactly as designed.
 // True when the DV output is low-latency (player-led), which tunnels as YUV422
 // 12-bit; TV-led (standard) DV tunnels as YUV444/RGB 8-bit.
+// The rule (see CAMLDRMUtils::source_direct_wire): YCbCr 4:2:0 where HDMI
+// defines it - 2160p above 30Hz, hdmitx_mode_validate_y420_vic - and the sink
+// lists it; else 4:2:2 12-bit. Values: linux/hdmi.h enum hdmi_colorspace.
+bool aml_source_direct_format(const std::string& mode, unsigned int& cs, unsigned int& bd)
+{
+  constexpr unsigned int HDMI_CS_YUV422 = 1;
+  constexpr unsigned int HDMI_CS_YUV420 = 3;
+  const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
+  if (!settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT) ||
+      settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_FORCE_CS) != 0 ||
+      aml_dv_core_outputs_dv())
+    return false;
+
+  int height = 0;
+  int rate = 0;
+  bool interlaced = false;
+  if (StringUtils::StartsWithNoCase(mode, "smpte"))
+  {
+    height = 2160;
+    rate = std::atoi(mode.c_str() + 5);
+  }
+  else
+  {
+    height = std::atoi(mode.c_str());
+    const size_t scan = mode.find_first_of("pi");
+    if (scan == std::string::npos)
+      return false;
+    interlaced = mode[scan] == 'i';
+    rate = std::atoi(mode.c_str() + scan + 1);
+  }
+
+  CSysfsPath dcCap{"/sys/class/amhdmitx/amhdmitx0/dc_cap"};
+  const std::string caps = dcCap.Exists() ? dcCap.Get<std::string>().value_or("") : "";
+  if (!interlaced && height >= 2160 && rate > 30 && caps.find("420,") != std::string::npos)
+  {
+    cs = HDMI_CS_YUV420;
+    bd = caps.find("420,10bit") != std::string::npos ? 10 : 8;
+    return true;
+  }
+  if (caps.find("422,") != std::string::npos)
+  {
+    cs = HDMI_CS_YUV422;
+    bd = 12;
+    return true;
+  }
+  return false;
+}
+
+// True when Source direct wants a colour space the link is not carrying. A
+// kernel plug-in mode set after an HDMI reconnect (the HDFury switching
+// inputs) decides the format itself and lands on 4:4:4 (AM9 Pro, 2026-11-30);
+// nothing else would correct it before the next mode change.
+bool aml_source_direct_wire_mismatch()
+{
+  CSysfsPath modePath{"/sys/class/display/mode"};
+  if (!modePath.Exists())
+    return false;
+  std::string mode = modePath.Get<std::string>().value_or("");
+  StringUtils::Trim(mode);
+  unsigned int cs = 0;
+  unsigned int bd = 0;
+  if (mode.empty() || !aml_source_direct_format(mode, cs, bd))
+    return false;
+  CSysfsPath config{"/sys/class/amhdmitx/amhdmitx0/config"};
+  if (!config.Exists())
+    return false;
+  const std::string cfg = config.Get<std::string>().value_or("");
+  const char* want = cs == 3 ? "Colourspace: YUV420" : "Colourspace: YUV422";
+  if (cfg.find(want) != std::string::npos)
+    return false;
+  CLog::Log(LOGINFO, "aml_source_direct_wire_mismatch: {} should be {} - the link is not",
+            mode, want + 13);
+  return true;
+}
+
 bool aml_dv_wire_format_is_lldv()
 {
   return CServiceBroker::GetSettingsComponent()->GetSettings()->

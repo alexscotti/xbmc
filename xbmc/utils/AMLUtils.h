@@ -126,6 +126,12 @@ unsigned int aml_dv_get_vs10_pending();
 void aml_dv_set_output_mode(unsigned int mode);
 unsigned int aml_dv_get_output_mode();
 bool aml_dv_wire_format_mismatch();
+// Source direct (videoplayer.sourcedirect): the HDMI colour space for a mode
+// ("2160p60hz", "smpte24hz"...) - false when Source direct does not decide it
+// (off, a forced Colour subsampling, Dolby Vision) - and whether the link is
+// carrying something else (a kernel plug-in mode set after an HDMI reconnect).
+bool aml_source_direct_format(const std::string& mode, unsigned int& cs, unsigned int& bd);
+bool aml_source_direct_wire_mismatch();
 bool aml_dv_wire_format_is_lldv();
 // Disc-session DV latch: active while a Blu-ray whose content includes Dolby
 // Vision plays in navigation (menu) mode on a DV-capable display. Menu-domain

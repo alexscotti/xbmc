@@ -812,49 +812,7 @@ void CAMLDRMUtils::apply_dv_wire_format()
 bool CAMLDRMUtils::source_direct_wire(const std::string& mode, unsigned int& cs,
                                       unsigned int& bd) const
 {
-  constexpr unsigned int HDMI_CS_YUV422 = 1;
-  constexpr unsigned int HDMI_CS_YUV420 = 3;
-  const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
-  if (!settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT) ||
-      settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_FORCE_CS) != 0 ||
-      aml_dv_core_outputs_dv())
-    return false;
-
-  // "2160p60hz", "1080i50hz", "smpte24hz" (4096x2160)
-  int height = 0;
-  int rate = 0;
-  bool interlaced = false;
-  if (StringUtils::StartsWithNoCase(mode, "smpte"))
-  {
-    height = 2160;
-    rate = std::atoi(mode.c_str() + 5);
-  }
-  else
-  {
-    height = std::atoi(mode.c_str());
-    const size_t scan = mode.find_first_of("pi");
-    if (scan == std::string::npos)
-      return false;
-    interlaced = mode[scan] == 'i';
-    rate = std::atoi(mode.c_str() + scan + 1);
-  }
-
-  CSysfsPath dcCap{"/sys/class/amhdmitx/amhdmitx0/dc_cap"};
-  const std::string caps = dcCap.Exists() ? dcCap.Get<std::string>().value_or("") : "";
-
-  if (!interlaced && height >= 2160 && rate > 30 && caps.find("420,") != std::string::npos)
-  {
-    cs = HDMI_CS_YUV420;
-    bd = caps.find("420,10bit") != std::string::npos ? 10 : 8;
-    return true;
-  }
-  if (caps.find("422,") != std::string::npos)
-  {
-    cs = HDMI_CS_YUV422;
-    bd = 12;
-    return true;
-  }
-  return false;
+  return aml_source_direct_format(mode, cs, bd);
 }
 
 static void set_chroma_passthrough(unsigned int value)
