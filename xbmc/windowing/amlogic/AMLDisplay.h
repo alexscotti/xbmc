@@ -136,6 +136,11 @@ private:
                   int* data_len = nullptr);
   void apply_dv_wire_format();
   bool leaving_dv_wire() const;
+  // Source direct: the HDMI colour space for a mode (see the .cpp), and the
+  // props that carry it in a commit. true when Source direct decides the wire.
+  bool source_direct_wire(const std::string& mode, unsigned int& cs, unsigned int& bd) const;
+  void add_source_direct_wire(const std::string& mode, drmModeAtomicReqPtr req);
+  void apply_source_direct_wire(const std::string& mode);
   void set_drmProp(unsigned int id, std::string name,
     unsigned int obj_type, unsigned int value, drmModeAtomicReqPtr req);
   bool SupportsFormat(drmModePlane *plane, uint32_t format);
@@ -144,6 +149,11 @@ private:
   // 8-bit) or player-led/LLDV (YUV422 12-bit). Either one has to be handed back
   // to the kernel on the way out - see leaving_dv_wire().
   bool m_wireDvTunnel{false};
+  // The last commit forced the colour space for Source direct, so turning it
+  // off (or a mode it cannot have) hands the decision back to the kernel.
+  bool m_wireSourceDirect{false};
+  // aml_set_drmDevice_active committed a mode (false: the mode was already set)
+  bool m_modeCommitted{false};
   int m_width;
   int m_height;
   int m_ScreenWidth;

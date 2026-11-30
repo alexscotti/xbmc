@@ -9,6 +9,7 @@
 #include <sys/ioctl.h>
 #include <amcodec/codec.h>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 
 #include "AMLDisplay.h"
@@ -22,6 +23,7 @@
 #include "utils/AMLUtils.h"
 #include "utils/log.h"
 #include "utils/RegExp.h"
+#include "utils/StringUtils.h"
 #include "windowing/GraphicContext.h"
 
 namespace
@@ -623,6 +625,8 @@ bool CAMLDRMUtils::aml_set_drmDevice_mode(const RESOLUTION_INFO &res, std::strin
       set_drmProp(m_connector->connector_id, "UPDATE", DRM_MODE_OBJECT_CONNECTOR, 1, NULL);
 
     apply_dv_wire_format();
+    if (!m_modeCommitted)
+      apply_source_direct_wire(mode);
     // Either tunnel format counts: the leaving path has to hand the wire back
     // whether we pinned it to 8-bit (TV-led) or to 12-bit YUV422 (player-led).
     m_wireDvTunnel = aml_dv_core_outputs_dv();
@@ -794,6 +798,134 @@ void CAMLDRMUtils::apply_dv_wire_format()
 
 // A disc session holding DV keeps the sink's Dolby VSIF latched across its segment
 // swaps, so the wire must stay in the tunnel format for as long as it holds.
+// Source direct (videoplayer.sourcedirect): no chroma processing the HDMI
+// link does not force. A 4:2:0 source goes out as 4:2:0 where HDMI defines it
+// (2160p above 30Hz - hdmitx_mode_validate_y420_vic) and the sink lists it;
+// everywhere else as 4:2:2 12-bit, the least the link allows, so the sink or a
+// video processor does the horizontal upsampling. The kernel's own choice is
+// 4:4:4 (or 4:2:2 before 4:2:0 at 2160p50/60). A Colour subsampling the user
+// forced wins, and Dolby Vision keeps its tunnel format (the kernel forces it).
+// The chroma formatter is told to repeat rather than interpolate
+// (common_drivers 9017, chroma_passthrough), so the link's own 4:2:2 / 4:2:0
+// conversion - an average of each pixel (and line) pair - returns the source
+// samples. Values: linux/hdmi.h enum hdmi_colorspace.
+bool CAMLDRMUtils::source_direct_wire(const std::string& mode, unsigned int& cs,
+                                      unsigned int& bd) const
+{
+  constexpr unsigned int HDMI_CS_YUV422 = 1;
+  constexpr unsigned int HDMI_CS_YUV420 = 3;
+  const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
+  if (!settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT) ||
+      settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_FORCE_CS) != 0 ||
+      aml_dv_core_outputs_dv())
+    return false;
+
+  // "2160p60hz", "1080i50hz", "smpte24hz" (4096x2160)
+  int height = 0;
+  int rate = 0;
+  bool interlaced = false;
+  if (StringUtils::StartsWithNoCase(mode, "smpte"))
+  {
+    height = 2160;
+    rate = std::atoi(mode.c_str() + 5);
+  }
+  else
+  {
+    height = std::atoi(mode.c_str());
+    const size_t scan = mode.find_first_of("pi");
+    if (scan == std::string::npos)
+      return false;
+    interlaced = mode[scan] == 'i';
+    rate = std::atoi(mode.c_str() + scan + 1);
+  }
+
+  CSysfsPath dcCap{"/sys/class/amhdmitx/amhdmitx0/dc_cap"};
+  const std::string caps = dcCap.Exists() ? dcCap.Get<std::string>().value_or("") : "";
+
+  if (!interlaced && height >= 2160 && rate > 30 && caps.find("420,") != std::string::npos)
+  {
+    cs = HDMI_CS_YUV420;
+    bd = caps.find("420,10bit") != std::string::npos ? 10 : 8;
+    return true;
+  }
+  if (caps.find("422,") != std::string::npos)
+  {
+    cs = HDMI_CS_YUV422;
+    bd = 12;
+    return true;
+  }
+  return false;
+}
+
+static void set_chroma_passthrough(unsigned int value)
+{
+  CSysfsPath param{"/sys/module/aml_media/parameters/chroma_passthrough"};
+  if (param.Exists())
+    param.Set(std::to_string(value));
+}
+
+void CAMLDRMUtils::add_source_direct_wire(const std::string& mode, drmModeAtomicReqPtr req)
+{
+  constexpr unsigned int HDMI_CS_YUV420 = 3;
+  constexpr unsigned int HDMI_CS_RESERVED6 = 6;
+  unsigned int cs = 0;
+  unsigned int bd = 0;
+  if (source_direct_wire(mode, cs, bd))
+  {
+    CLog::Log(LOGINFO, "CAMLDRMUtils::{} - source direct: {} as {} {}-bit", __FUNCTION__, mode,
+              cs == HDMI_CS_YUV420 ? "YUV420" : "YUV422", bd);
+    set_drmProp(m_connector->connector_id, "color_space", DRM_MODE_OBJECT_CONNECTOR, cs, req);
+    set_drmProp(m_connector->connector_id, "color_depth", DRM_MODE_OBJECT_CONNECTOR, bd, req);
+    set_chroma_passthrough(cs == HDMI_CS_YUV420 ? 3 : 1);
+    m_wireSourceDirect = true;
+  }
+  else
+  {
+    if (m_wireSourceDirect && !aml_dv_core_outputs_dv())
+    {
+      CLog::Log(LOGINFO, "CAMLDRMUtils::{} - source direct off for {}: the kernel decides "
+                "the format again", __FUNCTION__, mode);
+      set_drmProp(m_connector->connector_id, "color_space", DRM_MODE_OBJECT_CONNECTOR,
+                  HDMI_CS_RESERVED6, req);
+    }
+    set_chroma_passthrough(0);
+    m_wireSourceDirect = false;
+  }
+}
+
+// The mode was already set, so no commit carried the format: commit it alone,
+// and only when the link is not carrying it already (each commit re-trains).
+void CAMLDRMUtils::apply_source_direct_wire(const std::string& mode)
+{
+  constexpr unsigned int HDMI_CS_YUV420 = 3;
+  unsigned int cs = 0;
+  unsigned int bd = 0;
+  const bool wanted = source_direct_wire(mode, cs, bd);
+  if (!wanted && !m_wireSourceDirect)
+    return;
+  if (wanted)
+  {
+    CSysfsPath config{"/sys/class/amhdmitx/amhdmitx0/config"};
+    const std::string cfg = config.Exists() ? config.Get<std::string>().value_or("") : "";
+    const std::string want = cs == HDMI_CS_YUV420 ? "Colourspace: YUV420" : "Colourspace: YUV422";
+    if (cfg.find(want) != std::string::npos)
+    {
+      set_chroma_passthrough(cs == HDMI_CS_YUV420 ? 3 : 1);
+      m_wireSourceDirect = true;
+      return;
+    }
+  }
+  if (drmModeAtomicReqPtr req = drmModeAtomicAlloc())
+  {
+    add_source_direct_wire(mode, req);
+    set_drmProp(m_connector->connector_id, "UPDATE", DRM_MODE_OBJECT_CONNECTOR, 1, req);
+    if (drmModeAtomicCommit(m_fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL) != 0)
+      CLog::Log(LOGWARNING, "CAMLDRMUtils::{} - the source direct format commit was refused",
+                __FUNCTION__);
+    drmModeAtomicFree(req);
+  }
+}
+
 bool CAMLDRMUtils::leaving_dv_wire() const
 {
   return m_wireDvTunnel && !aml_dv_disc_engaged() && aml_dv_core_leaves_native_wire();
@@ -1100,6 +1232,7 @@ bool CAMLDRMUtils::aml_set_drmDevice_active(std::string mode, int fractional_rat
     drmDevicemode = &syntheticMode;
   }
 
+  m_modeCommitted = false;
   if (!mode_switch_required)
   {
     CLog::Log(LOGDEBUG, "CAMLDRMUtils::{} - mode {} is already set", __FUNCTION__, mode);
@@ -1125,12 +1258,17 @@ bool CAMLDRMUtils::aml_set_drmDevice_active(std::string mode, int fractional_rat
 
       set_drmProp(m_crtc->crtc_id, "MODE_ID", DRM_MODE_OBJECT_CRTC, mode_blobid, req);
       set_drmProp(m_crtc->crtc_id, "ACTIVE", DRM_MODE_OBJECT_CRTC, active ? 1 : 0, req);
+      // Source direct's colour space rides the mode commit: one link train.
+      add_source_direct_wire(mode, req);
 
       ret = (drmModeAtomicCommit(m_fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL) == 0);
       if (!ret)
         CLog::Log(LOGDEBUG, "CAMLDRMUtils::{} - failed to set drmDevice mode: {}", __FUNCTION__, drmDevicemode->name);
       else
+      {
         m_crtc->mode = *drmDevicemode;
+        m_modeCommitted = true;
+      }
 
       drmModeAtomicFree(req);
       drmModeDestroyPropertyBlob(m_fd, mode_blobid);
