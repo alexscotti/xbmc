@@ -132,6 +132,10 @@ bool aml_dv_wire_format_mismatch();
 // carrying something else (a kernel plug-in mode set after an HDMI reconnect).
 bool aml_source_direct_format(const std::string& mode, unsigned int& cs, unsigned int& bd);
 bool aml_source_direct_wire_mismatch();
+// videoplayer.scalingfilter -> the SAFA post-scaler's tables (common_drivers
+// 9020, safa_scaler_filter), applied at once. A kernel without the parameter
+// ignores it.
+void aml_apply_scaling_filter(int filter);
 bool aml_dv_wire_format_is_lldv();
 // Disc-session DV latch: active while a Blu-ray whose content includes Dolby
 // Vision plays in navigation (menu) mode on a DV-capable display. Menu-domain

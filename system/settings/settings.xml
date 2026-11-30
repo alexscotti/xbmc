@@ -68,6 +68,24 @@
           <default>false</default>
           <control type="toggle" />
         </setting>
+        <!-- Symphony: the AM9 Pro's video scaler filter (common_drivers 9020,
+             safa_scaler_filter). aml_apply_scaling_filter. -->
+        <setting id="videoplayer.scalingfilter" type="integer" label="14445" help="14446">
+          <level>2</level>
+          <default>0</default>
+          <constraints>
+            <options>
+              <option label="14447">0</option> <!-- the driver's own: Lanczos-4 / Lanczos-3 -->
+              <option label="14448">1</option>
+              <option label="14449">2</option>
+              <option label="14450">3</option>
+              <option label="14451">4</option>
+              <option label="14452">5</option>
+              <option label="14453">6</option>
+            </options>
+          </constraints>
+          <control type="list" format="string" />
+        </setting>
         <setting id="winsystem.ishdrdisplay" type="boolean" label="13436" help="36299">
           <dependencies>
             <dependency type="visible">

@@ -854,6 +854,51 @@ msgctxt "#14444"
 msgid "Send every video as close to the source as HDMI allows, so the display or a video processor does the conversions: each film at its own resolution and frame rate (a 1080p film at 1080p, a DVD at 480p or 576p), and its colour as YCbCr 4:2:2 - or 4:2:0 at 2160p above 30Hz when the display takes it - with the box repeating chroma samples rather than interpolating them. Every mode the display offers is used, whatever the whitelist holds, and the display is switched even when \"Adjust display refresh rate\" is off. A forced Colour subsampling and Dolby Vision keep their own output format."
 msgstr ""
 
+#: system/settings/settings.xml
+msgctxt "#14445"
+msgid "Scaling filter"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14446"
+msgid "The filter the video scaler resizes with, when a video is scaled to the output size (Source direct off, or a mode the display lacks). Default is the box's own: Lanczos-4 horizontally, Lanczos-3 vertically. Lanczos-3 and Lanczos-2 are progressively softer with less ringing; Spline36 is sharp with little ringing; Catmull-Rom is a classic sharp bicubic; Mitchell-Netravali is soft with almost no ringing; Bilinear is the softest. Takes effect at once."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14447"
+msgid "Default (Lanczos-4)"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14448"
+msgid "Lanczos-3"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14449"
+msgid "Lanczos-2"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14450"
+msgid "Spline36"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14451"
+msgid "Catmull-Rom"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14452"
+msgid "Mitchell-Netravali"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14453"
+msgid "Bilinear"
+msgstr ""
+
 #: xbmc/music/MusicDatabase.cpp
 msgctxt "#181"
 msgid "Select album"

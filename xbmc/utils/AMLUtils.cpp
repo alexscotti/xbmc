@@ -679,6 +679,16 @@ bool aml_source_direct_wire_mismatch()
   return true;
 }
 
+void aml_apply_scaling_filter(int filter)
+{
+  CSysfsPath param{"/sys/module/aml_media/parameters/safa_scaler_filter"};
+  if (!param.Exists())
+    return;
+  param.Set(std::to_string(filter < 0 ? 0 : filter));
+  CSysfsPath("/sys/class/video/force_property_change", 1);
+  CLog::Log(LOGINFO, "aml_apply_scaling_filter: scaler filter {}", filter);
+}
+
 bool aml_dv_wire_format_is_lldv()
 {
   return CServiceBroker::GetSettingsComponent()->GetSettings()->

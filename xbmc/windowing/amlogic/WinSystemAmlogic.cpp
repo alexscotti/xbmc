@@ -412,6 +412,8 @@ bool CWinSystemAmlogic::InitWindowSystem()
 
   RefreshDisplayCapabilities();
 
+  aml_apply_scaling_filter(settings->GetInt(CSettings::SETTING_VIDEOPLAYER_SCALINGFILTER));
+
   if (settings->GetBool(CSettings::SETTING_COREELEC_AMLOGIC_NOISEREDUCTION))
   {
      CLog::Log(LOGDEBUG, "CWinSystemAmlogic::InitWindowSystem -- disabling noise reduction");

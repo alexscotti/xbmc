@@ -446,6 +446,11 @@ bool CDisplaySettings::OnSettingChanging(const std::shared_ptr<const CSetting>& 
 #endif
   }
 #endif
+  else if (settingId == CSettings::SETTING_VIDEOPLAYER_SCALINGFILTER)
+  {
+    // OnSettingChanging: the setting does not hold the new value yet
+    aml_apply_scaling_filter(std::static_pointer_cast<const CSettingInt>(setting)->GetValue());
+  }
   else if (settingId == CSettings::SETTING_COREELEC_AMLOGIC_DISABLEGUISCALING ||
     settingId == CSettings::SETTING_COREELEC_AMLOGIC_FORCE_CS ||
     settingId == CSettings::SETTING_COREELEC_AMLOGIC_LIMIT_CD)
