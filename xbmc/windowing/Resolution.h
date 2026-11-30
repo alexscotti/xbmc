@@ -119,6 +119,12 @@ class CResolutionUtils
 {
 public:
   static RESOLUTION ChooseBestResolution(float fps, int width, int height, bool is3D);
+  /*!
+   * \brief videoplayer.adjustrefreshrate as playback should obey it: Source
+   * direct switches the display even with the setting off, on start and stop.
+   * \return an AdjustRefreshRate value
+   */
+  static int AdjustRefreshRate();
   static bool HasWhitelist();
   static void PrintWhitelist();
 

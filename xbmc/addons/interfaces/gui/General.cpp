@@ -38,6 +38,7 @@
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIWindowManager.h"
 #include "settings/Settings.h"
+#include "windowing/Resolution.h"
 #include "settings/SettingsComponent.h"
 #include "utils/log.h"
 #include "windowing/WinSystem.h"
@@ -226,8 +227,7 @@ AdjustRefreshRateStatus Interface_GUIGeneral::get_adjust_refresh_rate_status(KOD
     return ADJUST_REFRESHRATE_STATUS_OFF;
   }
 
-  switch (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
-      CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE))
+  switch (CResolutionUtils::AdjustRefreshRate())
   {
     case AdjustRefreshRate::ADJUST_REFRESHRATE_OFF:
       return ADJUST_REFRESHRATE_STATUS_OFF;

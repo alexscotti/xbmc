@@ -843,6 +843,17 @@ msgctxt "#14442"
 msgid "How much of the next clip to fetch in advance. It is taken out of the read-ahead memory while it is held, and it is dropped if the disc goes somewhere else instead."
 msgstr ""
 
+#: system/settings/settings.xml
+msgctxt "#14443"
+msgid "Source direct"
+msgstr ""
+
+#. Description of setting with label #14443 "Source direct"
+#: system/settings/settings.xml
+msgctxt "#14444"
+msgid "Send every video at its own resolution and frame rate, so the display does any scaling: a 1080p film goes out at 1080p and a DVD at 480p or 576p. Every mode the display offers is used, whatever the whitelist holds, and the display is switched even when \"Adjust display refresh rate\" is off (on start and stop). Off: the whitelist decides, as usual."
+msgstr ""
+
 #: xbmc/music/MusicDatabase.cpp
 msgctxt "#181"
 msgid "Select album"

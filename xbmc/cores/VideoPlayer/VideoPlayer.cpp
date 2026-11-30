@@ -6249,7 +6249,7 @@ bool CVideoPlayer::OpenVideoStream(CDVDStreamInfo& hint, bool reset)
       CServiceBroker::GetWinSystem()->GetGfxContext().IsFullScreenRoot() && hint.fpsrate != 0 &&
       hint.fpsscale != 0)
   {
-    if (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) != ADJUST_REFRESHRATE_OFF)
+    if (CResolutionUtils::AdjustRefreshRate() != ADJUST_REFRESHRATE_OFF)
     {
       const double framerate = DVD_TIME_BASE / CDVDCodecUtils::NormalizeFrameduration(
                                                    (double)DVD_TIME_BASE * hint.fpsscale /

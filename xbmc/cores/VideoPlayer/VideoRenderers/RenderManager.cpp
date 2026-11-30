@@ -1066,8 +1066,7 @@ void CRenderManager::UpdateResolution()
           // field as "DV-Std with 10-bit RGB instead of the 8-bit RGB tunnel",
           // which is the same fault on a sink that negotiates further.
           const bool mayChooseMode =
-              CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
-                  CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) != ADJUST_REFRESHRATE_OFF &&
+              CResolutionUtils::AdjustRefreshRate() != ADJUST_REFRESHRATE_OFF &&
               m_fps > 0.0f;
 
           // Keeping the incumbent resolution makes this a no-op for everyone

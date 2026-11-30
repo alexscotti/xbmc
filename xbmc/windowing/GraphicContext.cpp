@@ -340,7 +340,7 @@ void CGraphicContext::SetFullScreenVideo(bool bOnOff)
       bTriggerUpdateRes = true;
     else
     {
-      bool allowDesktopRes = CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) == ADJUST_REFRESHRATE_ALWAYS;
+      bool allowDesktopRes = CResolutionUtils::AdjustRefreshRate() == ADJUST_REFRESHRATE_ALWAYS;
       if (!allowDesktopRes)
       {
         if (appPlayer->IsPlayingVideo())
@@ -348,7 +348,7 @@ void CGraphicContext::SetFullScreenVideo(bool bOnOff)
       }
     }
 
-    bool allowResolutionChangeOnStop = CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) != ADJUST_REFRESHRATE_ON_START;
+    bool allowResolutionChangeOnStop = CResolutionUtils::AdjustRefreshRate() != ADJUST_REFRESHRATE_ON_START;
     RESOLUTION targetResolutionOnStop = RES_DESKTOP;
     if (bTriggerUpdateRes)
       appPlayer->TriggerUpdateResolution();

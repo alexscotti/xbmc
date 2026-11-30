@@ -73,6 +73,16 @@ RESOLUTION CResolutionUtils::ChooseBestResolution(float fps, int width, int heig
   return res;
 }
 
+int CResolutionUtils::AdjustRefreshRate()
+{
+  const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
+  const int mode = settings->GetInt(CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE);
+  if (mode == ADJUST_REFRESHRATE_OFF &&
+      settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT))
+    return ADJUST_REFRESHRATE_ON_STARTSTOP;
+  return mode;
+}
+
 void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int height, bool is3D, RESOLUTION &resolution)
 {
   constexpr uint32_t STEREO_FLAGS = D3DPRESENTFLAG_MODEMASK & ~D3DPRESENTFLAG_INTERLACED;
@@ -91,6 +101,11 @@ void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int hei
   std::vector<CVariant> indexList = CServiceBroker::GetSettingsComponent()->GetSettings()->GetList(CSettings::SETTING_VIDEOSCREEN_WHITELIST);
 
   bool noWhiteList = indexList.empty();
+  // Source direct: every mode the display offers, whatever the whitelist
+  // holds, and no double / whole-number refresh preference below - the exact
+  // size at the exact rate first, as the Oppo's Source Direct sends it.
+  const bool sourceDirect = CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
+      CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT);
 
   CLog::Log(LOGINFO,
             "[WHITELIST] Searching the whitelist for: width: {}, height: {}, fps: {:0.3f}, 3D: {}:(0x{:x}), stereo mode: {:d}",
@@ -116,7 +131,20 @@ void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int hei
       break;
   }
 
-  if (noWhiteList)
+  if (sourceDirect)
+  {
+    CLog::Log(LOGDEBUG, "[WHITELIST] Source direct: every mode the display offers");
+    indexList.clear();
+    std::vector<RESOLUTION> candidates;
+    CServiceBroker::GetWinSystem()->GetGfxContext().GetAllowedResolutions(candidates);
+    for (const auto& c : candidates)
+    {
+      const RESOLUTION_INFO info = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo(c);
+      if (ModeFlagsMatch(info.dwFlags, dwFlags))
+        indexList.push_back(CDisplaySettings::GetInstance().GetStringFromRes(c));
+    }
+  }
+  else if (noWhiteList)
   {
     CLog::Log(LOGDEBUG,
               "[WHITELIST] Using the default whitelist because the user whitelist is empty");
@@ -150,7 +178,8 @@ void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int hei
   unsigned int penalty = std::numeric_limits<unsigned int>::max();
   bool found = false;
 
-  if (CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
+  if (!sourceDirect &&
+      CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
           SETTING_VIDEOSCREEN_WHITELIST_DOUBLEREFRESHRATE))
   {
     CLog::Log(LOGDEBUG,
@@ -188,7 +217,8 @@ void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int hei
               "[WHITELIST] No match for an exact resolution with double the refresh rate");
   }
 
-  if (CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
+  if (!sourceDirect &&
+      CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
           SETTING_VIDEOSCREEN_WHITELIST_WHOLENUMBER))
   {
     CLog::Log(

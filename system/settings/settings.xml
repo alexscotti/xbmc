@@ -60,6 +60,14 @@
           </constraints>
           <control type="list" format="string" />
         </setting>
+        <!-- Symphony: every film at its own resolution and frame rate (the
+             Oppo's Source Direct). CResolutionUtils::AdjustRefreshRate and
+             FindResolutionFromWhitelist. -->
+        <setting id="videoplayer.sourcedirect" type="boolean" label="14443" help="14444">
+          <level>1</level>
+          <default>false</default>
+          <control type="toggle" />
+        </setting>
         <setting id="winsystem.ishdrdisplay" type="boolean" label="13436" help="36299">
           <dependencies>
             <dependency type="visible">
