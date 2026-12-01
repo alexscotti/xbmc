@@ -861,32 +861,32 @@ msgstr ""
 
 #: system/settings/settings.xml
 msgctxt "#14446"
-msgid "The filter the video scaler resizes with, when a video is scaled to the output size (Source direct off, or a mode the display lacks). Default is the box's own: Lanczos-4 horizontally, Lanczos-3 vertically. Lanczos-3 and Lanczos-2 are progressively softer with less ringing; Spline36 is sharp with little ringing; Catmull-Rom is a classic sharp bicubic; Mitchell-Netravali is soft with almost no ringing; Bilinear is the softest. Takes effect at once."
+msgid "The filter the video scaler resizes with when a video is scaled to the output size (Source direct off, or a mode the display lacks). Default is the box's own bicubic. Catmull-Rom and Sharp Bicubic are sharper bicubics; Lanczos-2 and Spline16 are sharp with a little ringing; Mitchell-Netravali is softer with almost no ringing; B-Spline is softer still; Bilinear is the softest. Takes effect at once."
 msgstr ""
 
 #: system/settings/settings.xml
 msgctxt "#14447"
-msgid "Default (Lanczos-4)"
+msgid "Default (Bicubic)"
 msgstr ""
 
 #: system/settings/settings.xml
 msgctxt "#14448"
-msgid "Lanczos-3"
+msgid "Catmull-Rom"
 msgstr ""
 
 #: system/settings/settings.xml
 msgctxt "#14449"
-msgid "Lanczos-2"
+msgid "Sharp Bicubic"
 msgstr ""
 
 #: system/settings/settings.xml
 msgctxt "#14450"
-msgid "Spline36"
+msgid "Lanczos-2"
 msgstr ""
 
 #: system/settings/settings.xml
 msgctxt "#14451"
-msgid "Catmull-Rom"
+msgid "Spline16"
 msgstr ""
 
 #: system/settings/settings.xml
@@ -896,6 +896,11 @@ msgstr ""
 
 #: system/settings/settings.xml
 msgctxt "#14453"
+msgid "B-Spline"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14454"
 msgid "Bilinear"
 msgstr ""
 

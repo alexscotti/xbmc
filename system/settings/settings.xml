@@ -75,13 +75,14 @@
           <default>0</default>
           <constraints>
             <options>
-              <option label="14447">0</option> <!-- the driver's own: Lanczos-4 / Lanczos-3 -->
+              <option label="14447">0</option> <!-- the driver's own (4-tap bicubic a=-0.58) -->
               <option label="14448">1</option>
               <option label="14449">2</option>
               <option label="14450">3</option>
               <option label="14451">4</option>
               <option label="14452">5</option>
               <option label="14453">6</option>
+              <option label="14454">7</option>
             </options>
           </constraints>
           <control type="list" format="string" />
