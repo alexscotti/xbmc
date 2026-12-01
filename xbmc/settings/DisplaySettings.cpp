@@ -159,8 +159,11 @@ static bool write_resolution_ini(RESOLUTION_INFO res)
     ofs << "kernel_hdmimode=" << res.strId.c_str() << "\n";
     ofs << "frac_rate_policy=" << std::to_string((res.fRefreshRate == floor(res.fRefreshRate)) ? 0 : 1).c_str() << "\n";
     ofs << "hdmitx=";
-    if (settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_FORCE_CS) > 0)
-      fmt_attr += std::string(force_cs[settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_FORCE_CS) - 1] + ",").c_str();
+    // 1-4 force a colour space; Source direct's rule (5) is per mode, applied by
+    // the mode commit (CAMLDRMUtils::add_source_direct_wire), not the boot attr.
+    const int forceCs = settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_FORCE_CS);
+    if (forceCs > 0 && forceCs <= 4)
+      fmt_attr += std::string(force_cs[forceCs - 1] + ",").c_str();
     if (settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_LIMIT_CD) > 0)
       fmt_attr += limit_cd[settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_LIMIT_CD) - 1].c_str();
     ofs << fmt_attr.c_str() << "\n";

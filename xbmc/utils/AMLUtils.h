@@ -130,6 +130,9 @@ bool aml_dv_wire_format_mismatch();
 // ("2160p60hz", "smpte24hz"...) - false when Source direct does not decide it
 // (off, a forced Colour subsampling, Dolby Vision) - and whether the link is
 // carrying something else (a kernel plug-in mode set after an HDMI reconnect).
+// coreelec.amlogic.forcecs: 1-4 force RGB / 4:2:0 / 4:2:2 / 4:4:4; this one
+// applies Source direct's colour rule without Source direct.
+constexpr int AML_FORCE_CS_SOURCE_DIRECT = 5;
 bool aml_source_direct_format(const std::string& mode, unsigned int& cs, unsigned int& bd);
 bool aml_source_direct_wire_mismatch();
 // videoplayer.scalingfilter -> the SAFA post-scaler's tables (common_drivers

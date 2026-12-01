@@ -3129,6 +3129,7 @@
               <option label="14415">2</option>
               <option label="14416">3</option>
               <option label="14417">4</option>
+              <option label="14443">5</option> <!-- Source direct's colour rule (AML_FORCE_CS_SOURCE_DIRECT) -->
             </options>
           </constraints>
           <control type="list" format="string" />

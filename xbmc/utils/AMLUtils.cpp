@@ -612,9 +612,13 @@ bool aml_source_direct_format(const std::string& mode, unsigned int& cs, unsigne
   constexpr unsigned int HDMI_CS_YUV422 = 1;
   constexpr unsigned int HDMI_CS_YUV420 = 3;
   const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
-  if (!settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT) ||
-      settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_FORCE_CS) != 0 ||
-      aml_dv_core_outputs_dv())
+  // Source direct's colour rule applies with Source direct on and Colour
+  // subsampling at Auto, or on its own as Colour subsampling's "Source
+  // direct" choice (5) - with resolution upscaling too.
+  const int forceCs = settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_FORCE_CS);
+  const bool wanted = forceCs == AML_FORCE_CS_SOURCE_DIRECT ||
+                      (forceCs == 0 && settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT));
+  if (!wanted || aml_dv_core_outputs_dv())
     return false;
 
   int height = 0;

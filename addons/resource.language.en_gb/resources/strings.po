@@ -9130,7 +9130,7 @@ msgstr ""
 
 #: system/settings/settings.xml
 msgctxt "#14411"
-msgid "Force colour subsampling to set value. Requires resolution change to get active."
+msgid "Force colour subsampling to set value. Requires resolution change to get active. Source direct: as the Source direct setting sends colour - YCbCr 4:2:2 12-bit, or 4:2:0 10-bit at 2160p above 30Hz when the display takes it, with the box repeating chroma samples rather than interpolating - also when the box scales the picture."
 msgstr ""
 
 #: system/settings/settings.xml
