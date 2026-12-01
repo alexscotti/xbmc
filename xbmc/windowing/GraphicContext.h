@@ -53,6 +53,9 @@ enum AdjustRefreshRate
   ADJUST_REFRESHRATE_ALWAYS,
   ADJUST_REFRESHRATE_ON_STARTSTOP,
   ADJUST_REFRESHRATE_ON_START,
+  // Symphony: Source direct's frame rate - on start and stop, exact rate first.
+  // CResolutionUtils::AdjustRefreshRate() reports it as ON_STARTSTOP.
+  ADJUST_REFRESHRATE_SOURCE_DIRECT,
 };
 
 enum RENDER_ORDER

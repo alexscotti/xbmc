@@ -77,6 +77,10 @@ int CResolutionUtils::AdjustRefreshRate()
 {
   const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
   const int mode = settings->GetInt(CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE);
+  // Symphony's "Source direct" choice (4): switch on start and stop; the
+  // exact-rate preference is in FindResolutionFromWhitelist.
+  if (mode == ADJUST_REFRESHRATE_SOURCE_DIRECT)
+    return ADJUST_REFRESHRATE_ON_STARTSTOP;
   if (mode == ADJUST_REFRESHRATE_OFF &&
       (settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT) ||
        settings->GetInt(CSettings::SETTING_VIDEOPLAYER_OUTPUTRESOLUTION) != 0))
@@ -109,11 +113,19 @@ void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int hei
       CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT);
   // Output resolution (Source direct off): 1 = 2160p, 2 = 1080p - every mode
   // of that height the display offers instead of the whitelist; frame-packed
-  // modes stay in for 3D (ModeFlagsMatch keeps 2D and 3D apart).
+  // modes stay in for 3D (ModeFlagsMatch keeps 2D and 3D apart). 3 = Source
+  // direct's resolution on its own.
   const int outputRes = sourceDirect ? 0
                                      : CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
                                            CSettings::SETTING_VIDEOPLAYER_OUTPUTRESOLUTION);
   const int fixedHeight = outputRes == 1 ? 2160 : outputRes == 2 ? 1080 : 0;
+  // Source direct's two halves, each also on its own: every mode (resolution)
+  // and the exact rate before a double / whole-number multiple (frame rate).
+  const bool allModes = sourceDirect || outputRes == 3;
+  const bool exactRateFirst =
+      sourceDirect || CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
+                          CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) ==
+                          ADJUST_REFRESHRATE_SOURCE_DIRECT;
 
   CLog::Log(LOGINFO,
             "[WHITELIST] Searching the whitelist for: width: {}, height: {}, fps: {:0.3f}, 3D: {}:(0x{:x}), stereo mode: {:d}",
@@ -139,7 +151,7 @@ void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int hei
       break;
   }
 
-  if (sourceDirect)
+  if (allModes)
   {
     CLog::Log(LOGDEBUG, "[WHITELIST] Source direct: every mode the display offers");
     indexList.clear();
@@ -202,7 +214,7 @@ void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int hei
   unsigned int penalty = std::numeric_limits<unsigned int>::max();
   bool found = false;
 
-  if (!sourceDirect &&
+  if (!exactRateFirst &&
       CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
           SETTING_VIDEOSCREEN_WHITELIST_DOUBLEREFRESHRATE))
   {
@@ -241,7 +253,7 @@ void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int hei
               "[WHITELIST] No match for an exact resolution with double the refresh rate");
   }
 
-  if (!sourceDirect &&
+  if (!exactRateFirst &&
       CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
           SETTING_VIDEOSCREEN_WHITELIST_WHOLENUMBER))
   {
