@@ -904,6 +904,26 @@ msgctxt "#14454"
 msgid "Bilinear"
 msgstr ""
 
+#: system/settings/settings.xml
+msgctxt "#14455"
+msgid "Output resolution"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14456"
+msgid "The resolution a 2D video goes out at when Source direct is off. Auto: the whitelist decides. 2160p or 1080p: every 2D video at that resolution, the box scaling it, at the video's own frame rate - the display is switched even when \"Adjust display refresh rate\" is off. 3D still switches to frame packing."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14457"
+msgid "2160p"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14458"
+msgid "1080p"
+msgstr ""
+
 #: xbmc/music/MusicDatabase.cpp
 msgctxt "#181"
 msgid "Select album"

@@ -87,6 +87,23 @@
           </constraints>
           <control type="list" format="string" />
         </setting>
+        <!-- Symphony: the resolution a 2D video goes out at when Source direct
+             is off. CResolutionUtils::FindResolutionFromWhitelist. -->
+        <setting id="videoplayer.outputresolution" type="integer" label="14455" help="14456">
+          <level>1</level>
+          <default>0</default>
+          <constraints>
+            <options>
+              <option label="37026">0</option> <!-- Auto: the whitelist decides -->
+              <option label="14457">1</option> <!-- 2160p -->
+              <option label="14458">2</option> <!-- 1080p -->
+            </options>
+          </constraints>
+          <dependencies>
+            <dependency type="enable" setting="videoplayer.sourcedirect" operator="is">false</dependency>
+          </dependencies>
+          <control type="list" format="string" />
+        </setting>
         <setting id="winsystem.ishdrdisplay" type="boolean" label="13436" help="36299">
           <dependencies>
             <dependency type="visible">

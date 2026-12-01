@@ -78,7 +78,8 @@ int CResolutionUtils::AdjustRefreshRate()
   const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
   const int mode = settings->GetInt(CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE);
   if (mode == ADJUST_REFRESHRATE_OFF &&
-      settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT))
+      (settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT) ||
+       settings->GetInt(CSettings::SETTING_VIDEOPLAYER_OUTPUTRESOLUTION) != 0))
     return ADJUST_REFRESHRATE_ON_STARTSTOP;
   return mode;
 }
@@ -106,6 +107,13 @@ void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int hei
   // size at the exact rate first, as the Oppo's Source Direct sends it.
   const bool sourceDirect = CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
       CSettings::SETTING_VIDEOPLAYER_SOURCEDIRECT);
+  // Output resolution (Source direct off): 1 = 2160p, 2 = 1080p - every mode
+  // of that height the display offers instead of the whitelist; frame-packed
+  // modes stay in for 3D (ModeFlagsMatch keeps 2D and 3D apart).
+  const int outputRes = sourceDirect ? 0
+                                     : CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
+                                           CSettings::SETTING_VIDEOPLAYER_OUTPUTRESOLUTION);
+  const int fixedHeight = outputRes == 1 ? 2160 : outputRes == 2 ? 1080 : 0;
 
   CLog::Log(LOGINFO,
             "[WHITELIST] Searching the whitelist for: width: {}, height: {}, fps: {:0.3f}, 3D: {}:(0x{:x}), stereo mode: {:d}",
@@ -141,6 +149,22 @@ void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int hei
     {
       const RESOLUTION_INFO info = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo(c);
       if (ModeFlagsMatch(info.dwFlags, dwFlags))
+        indexList.push_back(CDisplaySettings::GetInstance().GetStringFromRes(c));
+    }
+  }
+  else if (fixedHeight)
+  {
+    CLog::Log(LOGDEBUG, "[WHITELIST] Output resolution: every {}p mode the display offers",
+              fixedHeight);
+    indexList.clear();
+    std::vector<RESOLUTION> candidates;
+    CServiceBroker::GetWinSystem()->GetGfxContext().GetAllowedResolutions(candidates);
+    for (const auto& c : candidates)
+    {
+      const RESOLUTION_INFO info = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo(c);
+      if (!ModeFlagsMatch(info.dwFlags, dwFlags))
+        continue;
+      if ((dwFlags & D3DPRESENTFLAG_MODE3DFP) || info.iScreenHeight == fixedHeight)
         indexList.push_back(CDisplaySettings::GetInstance().GetStringFromRes(c));
     }
   }
