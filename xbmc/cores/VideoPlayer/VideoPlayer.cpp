@@ -2393,7 +2393,30 @@ void CVideoPlayer::Prepare()
   // main loop, which opens it once the disc starts a playlist.
   const bool deferDemux = DiscWaitState(false) != 0;
   if (deferDemux)
+  {
     CLog::Log(LOGINFO, "VideoPlayer: disc shows a screen with no playlist, deferring the demuxer");
+    // A file opened over a playing one (PLAYER_OPENFILE: playlist next, a
+    // Player.Open while playing) arrives here with the previous file's audio
+    // and video streams still open - a fresh open has none (OnStartup), and
+    // normally OpenDefaultStreams replaces them. A deferred demuxer never gets
+    // there, and CheckMenuOnlyStart only presents a screen with no stream
+    // open, so the disc's screen never came up: John Wick 3 reopened over its
+    // own feature sat behind the busy dialog for good. Close them: nothing of
+    // the previous file is presented any more.
+    if (m_CurrentVideo.id >= 0 || m_CurrentAudio.id >= 0)
+    {
+      CLog::Log(LOGINFO,
+                "VideoPlayer: closing the previous file's streams (video {}, audio {}) for "
+                "the disc's screen",
+                m_CurrentVideo.id, m_CurrentAudio.id);
+      CloseStream(m_CurrentAudio, false);
+      CloseStream(m_CurrentVideo, false);
+      CloseStream(m_CurrentSubtitle, false);
+      CloseStream(m_CurrentTeletext, false);
+      CloseStream(m_CurrentRadioRDS, false);
+      CloseStream(m_CurrentAudioID3, false);
+    }
+  }
   else if (!OpenDemuxStream())
   {
     m_bAbortRequest = true;
