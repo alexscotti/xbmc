@@ -8,15 +8,12 @@
 
 #include "DVDClock.h"
 
-#include <atomic>
-
 #include "VideoReferenceClock.h"
 #include "cores/VideoPlayer/Interface/TimingConstants.h"
 #include "utils/MathUtils.h"
 #include "utils/TimeUtils.h"
 #include "utils/log.h"
 
-#include <cmath>
 #include <inttypes.h>
 #include <math.h>
 #include <memory>
@@ -71,6 +68,7 @@ double CDVDClock::GetClock(bool interpolated /*= true*/)
 
 double CDVDClock::GetClock(double& absolute, bool interpolated /*= true*/)
 {
+  std::unique_lock critLock(m_critSection);
   int64_t current = m_videoRefClock->GetTime(interpolated);
 
   {
@@ -94,144 +92,37 @@ double CDVDClock::GetClock(double& absolute, bool interpolated /*= true*/)
   return SystemToPlaying(current);
 }
 
-double CDVDClock::ReduceVsyncAdjust(double adjustment) const
-{
-  // ★ RenderManager derives this from fmod(renderPts - nextFramePts, frametime).
-  // fmod takes the sign of its DIVIDEND, so the result spans
-  // (-frametime, +frametime) - two full frame periods for a quantity that is
-  // physically a sub-frame display phase. Left unreduced it parks near a whole
-  // frame: measured on am9pro 2026-08-11 at -39.775ms of a 41.708ms frame, when
-  // the true phase was -1.9ms.
-  //
-  // That matters because CAudioSinkAE::GetClock() adds this to the clock audio
-  // is synced against, so audio gets aligned to a point displaced by almost a
-  // full frame. And because the phase slides, the displacement slides with it:
-  // over a 7.6 minute TrueHD run vsyncAdjust ramped +29.31ms while ActiveAE's
-  // syncerror fell -29.31ms, their sum holding constant to within 0.01ms. That
-  // is the entire "S6 TrueHD A/V drift" - ErrorAdjust then moves VIDEO a whole
-  // frame to chase an error that was never physical. See
-  // ../../../docs/s6_truehd_av_drift.md (samurihl work tree, NOT Kodi's docs/).
-  //
-  // ★ Deliberately reduced HERE rather than at the fmod in RenderManager. The
-  // renderer feeds its own copy into "renderPts += frametime/2 - m_syncOffset",
-  // where a whole-frame shift changes which frame is selected for display -
-  // reducing it there would alter render cadence. Reducing it here cannot:
-  // GetVsyncAdjust() has exactly two callers, CAudioSinkAE::GetClock() (the
-  // defect) and the "!= 0" test in ErrorAdjust below, which a whole-frame shift
-  // does not affect.
-  //
-  // fmod first so a pathological input cannot spin the range reduction.
-  //
-  // Near half a frame the two representatives are equally physical, and a
-  // phase sitting there flips sides between windows - each flip steps the
-  // clock audio is synced against by a whole frame. Keep the side already
-  // published while the value stays within 3/4 of a frame (hysteresis), so
-  // only a phase that really rotates on changes side.
-  if (m_frameTime > 0.0)
-  {
-    adjustment = fmod(adjustment, m_frameTime);
-    if (adjustment > m_frameTime / 2)
-      adjustment -= m_frameTime;
-    else if (adjustment <= -m_frameTime / 2)
-      adjustment += m_frameTime;
-    // After a drop (pause, seek, display loss) the side is kept from the
-    // phase last held: a resume lands on the park it measured against that
-    // side, and the other would move it by a whole frame.
-    if (m_vSyncAdjustHasPhase || m_vSyncAdjustHintValid)
-    {
-      const double previous = m_vSyncAdjustHasPhase ? m_vSyncAdjust : m_vSyncAdjustHint;
-      const double other = adjustment > 0 ? adjustment - m_frameTime : adjustment + m_frameTime;
-      if (fabs(other - previous) < fabs(adjustment - previous) &&
-          fabs(other) <= m_frameTime * 0.75)
-        adjustment = other;
-    }
-  }
-
-  return adjustment;
-}
-
-void CDVDClock::SetVsyncAdjust(double adjustment, unsigned int phaseGeneration)
+double CDVDClock::GetClockWithVsyncAdjust()
 {
   std::unique_lock lock(m_critSection);
 
-  // measured before a drop that has happened since: it belongs to the old phase
-  if (phaseGeneration != m_vSyncPhaseGeneration)
-    return;
-
-  m_vSyncAdjust = ReduceVsyncAdjust(adjustment);
-  m_vSyncAdjustHasPhase = true;
-  m_vSyncAdjustPending = false;
+  const double clock = GetClock();
+  return clock + m_vSyncAdjust;
 }
 
-void CDVDClock::ResetVsyncAdjust()
+double CDVDClock::GetClock(int& epoch, double& vsyncAdjust)
 {
   std::unique_lock lock(m_critSection);
-  m_vSyncAdjust = 0;
-  m_vSyncAdjustHasPhase = false;
-  m_vSyncAdjustHintValid = false;
-  m_vSyncAdjustPending = true;
-  m_vSyncPhaseGeneration++;
+
+  const double clock = GetClock();
+  epoch = m_clockEpoch;
+  vsyncAdjust = m_vSyncAdjust;
+  return clock;
 }
 
-void CDVDClock::ClearVsyncAdjust(bool settled)
+double CDVDClock::GetClock(int& epoch, double& vsyncAdjust, double& speed)
 {
   std::unique_lock lock(m_critSection);
-  DropVsyncPhase(settled);
+
+  speed = m_pauseClock ? 0.0 : GetClockSpeed();
+  return GetClock(epoch, vsyncAdjust);
 }
 
-void CDVDClock::LoseVsyncAdjust()
+void CDVDClock::SetVsyncAdjust(double adjustment)
 {
   std::unique_lock lock(m_critSection);
-  DropVsyncPhase(false);
-  // pending even if no phase was held (sync was off before the display went):
-  // the returning display is measured again, or settled if sync stays off
-  m_vSyncAdjustPending = true;
-}
-
-void CDVDClock::DropVsyncPhase(bool settled)
-{
-  // A phase that is dropped while clock sync may still come back (display
-  // lost, clock reset) is pending again: the renderer re-seeds it from its
-  // next playing frame, and a passthrough start sync must not land before.
-  if (settled)
-    m_vSyncAdjustPending = false;
-  else if (m_vSyncAdjustHasPhase)
-    m_vSyncAdjustPending = true;
-  if (m_vSyncAdjustHasPhase)
-  {
-    m_vSyncAdjustHint = m_vSyncAdjust;
-    m_vSyncAdjustHintValid = !settled;
-  }
-  else if (settled)
-    m_vSyncAdjustHintValid = false;
-  m_vSyncAdjust = 0;
-  m_vSyncAdjustHasPhase = false;
-  m_vSyncPhaseGeneration++;
-}
-
-void CDVDClock::SettleVsyncAdjust()
-{
-  std::unique_lock lock(m_critSection);
-  m_vSyncAdjustPending = false;
-}
-
-unsigned int CDVDClock::GetVsyncPhaseGeneration(bool& hasPhase) const
-{
-  std::unique_lock lock(m_critSection);
-  hasPhase = m_vSyncAdjustHasPhase;
-  return m_vSyncPhaseGeneration;
-}
-
-bool CDVDClock::IsVsyncAdjustPending() const
-{
-  std::unique_lock lock(m_critSection);
-  return m_vSyncAdjustPending;
-}
-
-double CDVDClock::GetVsyncAdjust()
-{
-  std::unique_lock lock(m_critSection);
-  return m_vSyncAdjust;
+  m_vsyncPhase.EndVsyncPhase();
+  m_vSyncAdjust = adjustment;
 }
 
 void CDVDClock::Pause(bool pause)
@@ -261,6 +152,12 @@ bool CDVDClock::IsPaused() const
   return m_pauseClock != 0;
 }
 
+bool CDVDClock::IsHeld() const
+{
+  std::unique_lock lock(m_critSection);
+  return m_paused;
+}
+
 void CDVDClock::Advance(double time)
 {
   std::unique_lock lock(m_critSection);
@@ -285,34 +182,20 @@ void CDVDClock::SetSpeed(int iSpeed)
   if (iSpeed == DVD_PLAYSPEED_PAUSE)
   {
     if (!m_pauseClock)
+    {
       m_pauseClock = m_videoRefClock->GetTime();
+      m_clockEpoch++;
+    }
     return;
   }
 
   int64_t current;
   int64_t newfreq = m_systemFrequency * DVD_PLAYSPEED_NORMAL / iSpeed;
 
+  if (m_pauseClock || newfreq != m_systemUsed)
+    m_clockEpoch++;
+
   current = m_videoRefClock->GetTime();
-  // Resuming from a pause shifts the clock by the pause length, and a speed
-  // change rescales it: either way it now stands at another point of the
-  // display's vsync cadence (measured am9pro: the phase moved 4 ms after a
-  // resume, under an audio landing already made against the old one).
-  if (m_pauseClock && newfreq == m_systemUsed && m_vSyncAdjustHasPhase && m_frameTime > 0.0)
-  {
-    // A plain resume at the same speed with the phase held throughout: the
-    // clock stood still for the pause while the display ran on at its fixed
-    // rate, so the phase moved by exactly the pause length, modulo a frame
-    // (measured am9pro, 9 pauses of 3-9 s: within 0.5 ms of the renderer's
-    // own measurement). Carry it over instead of dropping it, so a resume
-    // need not wait for a new one; the renderer still re-measures (the
-    // generation changes) and replaces it.
-    const double paused =
-        static_cast<double>(current - m_pauseClock) * DVD_TIME_BASE / m_systemFrequency;
-    m_vSyncAdjust = ReduceVsyncAdjust(m_vSyncAdjust + fmod(paused, m_frameTime));
-    m_vSyncPhaseGeneration++;
-  }
-  else if (m_pauseClock || newfreq != m_systemUsed)
-    DropVsyncPhase(false);
   if (m_pauseClock)
   {
     m_startClock += current - m_pauseClock;
@@ -337,7 +220,10 @@ double CDVDClock::GetSpeedAdjust() const
   return m_speedAdjust;
 }
 
-double CDVDClock::ErrorAdjust(double error, const char* log)
+double CDVDClock::ErrorAdjust(double error,
+                              const char* log,
+                              bool handedOver /* = false */,
+                              bool exact /* = false */)
 {
   std::unique_lock lock(m_critSection);
 
@@ -346,14 +232,15 @@ double CDVDClock::ErrorAdjust(double error, const char* log)
 
   // skip minor updates while speed adjust is active
   // -> adjusting buffer levels
-  if (m_speedAdjust != 0 && error < DVD_MSEC_TO_TIME(100))
+  if (!handedOver && m_speedAdjust != 0 && error < DVD_MSEC_TO_TIME(100))
   {
     return 0;
   }
 
   adjustment = error;
 
-  if (m_vSyncAdjust != 0)
+  // a handover under speed adjust has no clock sync phase to keep
+  if (!exact && m_vSyncAdjust != 0 && (!handedOver || m_speedAdjust == 0))
   {
     // Audio ahead is more noticeable then audio behind video.
     // Correct if aufio is more than 20ms ahead or more then
@@ -370,8 +257,7 @@ double CDVDClock::ErrorAdjust(double error, const char* log)
   if (adjustment == 0)
     return 0;
 
-  // a whole-frame step (or no phase at all): the display phase is unchanged
-  Rebase(clock + adjustment, absolute);
+  Discontinuity(clock+adjustment, absolute);
 
   CLog::Log(LOGDEBUG, "CDVDClock::ErrorAdjust - {} - error:{:f}, adjusted:{:f}", log, error,
             adjustment);
@@ -381,13 +267,6 @@ double CDVDClock::ErrorAdjust(double error, const char* log)
 void CDVDClock::Discontinuity(double clock, double absolute)
 {
   std::unique_lock lock(m_critSection);
-  Rebase(clock, absolute);
-  // the clock now stands at an arbitrary point of the display's vsync cadence
-  DropVsyncPhase(false);
-}
-
-void CDVDClock::Rebase(double clock, double absolute)
-{
   m_startClock = AbsoluteToSystem(absolute);
   if(m_pauseClock)
     m_pauseClock = m_startClock;
@@ -395,6 +274,15 @@ void CDVDClock::Rebase(double clock, double absolute)
   m_bReset = false;
   m_systemAdjust = 0;
   m_speedAdjust = 0;
+  m_clockEpoch++;
+}
+
+void CDVDClock::Discontinuity(double clock)
+{
+  std::unique_lock lock(m_critSection);
+
+  Discontinuity(clock, GetAbsoluteClock());
+  m_vsyncPhase.DropVsyncPhase();
 }
 
 void CDVDClock::SetMaxSpeedAdjust(double speed)
@@ -473,8 +361,10 @@ double CDVDClock::SystemToPlaying(int64_t system)
     m_iDisc = 0;
     m_systemAdjust = 0;
     m_speedAdjust = 0;
-    DropVsyncPhase(false);
+    m_vSyncAdjust = 0;
     m_bReset = false;
+    m_clockEpoch++;
+    m_vsyncPhase.DropVsyncPhase();
   }
 
   if (m_pauseClock)
@@ -482,35 +372,7 @@ double CDVDClock::SystemToPlaying(int64_t system)
   else
     current = system;
 
-  const double playing =
-      DVD_TIME_BASE * (double)(current - m_startClock + m_systemAdjust) / m_systemUsed + m_iDisc;
-
-  // Diagnostic for the 3D display-reset clock blowup. The symptom is
-  // "ActiveAE - large audio sync error: -1.419e10" followed by a player clock
-  // pinned at INT32_MAX and playback stuck, on 3D titles after an HDMI
-  // hotplug (four reproductions, 2026-10-16/17). -1.419e10 microseconds is
-  // 3.94 hours, i.e. `current` running that far ahead of m_startClock, but
-  // which term is wrong has been guessed at twice and got it wrong both
-  // times. Name the term instead. Rate limited to once a second so a flood
-  // cannot itself cost presentation time, and only above an hour, which no
-  // legitimate playback clock on this box reaches.
-  if (playing > 3600.0 * DVD_TIME_BASE)
-  {
-    static std::atomic<int64_t> lastLogged{0};
-    const int64_t nowMs = CurrentHostCounter() / (CurrentHostFrequency() / 1000);
-    int64_t prev = lastLogged.load();
-    if (nowMs - prev > 1000 && lastLogged.compare_exchange_strong(prev, nowMs))
-    {
-      CLog::Log(LOGWARNING,
-                "CDVDClock: implausible clock {:.0f} us ({:.2f} h) - current {} startClock {} "
-                "delta {} systemAdjust {} systemUsed {} iDisc {:.0f} refTime {}",
-                playing, playing / (3600.0 * DVD_TIME_BASE), current, m_startClock,
-                current - m_startClock, m_systemAdjust, m_systemUsed, m_iDisc,
-                m_videoRefClock ? m_videoRefClock->GetTime(false) : -1);
-    }
-  }
-
-  return playing;
+  return DVD_TIME_BASE * (double)(current - m_startClock + m_systemAdjust) / m_systemUsed + m_iDisc;
 }
 
 double CDVDClock::GetClockSpeed() const

@@ -45,7 +45,7 @@ public:
            int amlDuration,
            uint32_t bufferIndex,
            uint32_t sessionGen,
-           bool starved)
+           bool progressive)
   {
     m_codec = codec;
     m_amlCodec = amlcodec;
@@ -53,7 +53,7 @@ public:
     m_amlDuration = amlDuration;
     m_bufferIndex = bufferIndex;
     m_sessionGen = sessionGen;
-    m_starved = starved;
+    m_progressive = progressive;
   }
 
   CDVDVideoCodecAmlogic* m_codec;
@@ -64,8 +64,7 @@ public:
   // decode session the buffer belongs to (CAMLCodec::GetSessionGeneration);
   // ReleaseFrame drops indices from closed sessions
   uint32_t m_sessionGen{UINT32_MAX};
-  // dequeued only because input stopped (CAMLCodec::LastPictureStarved)
-  bool m_starved{false};
+  bool m_progressive{false};
 };
 
 class CAMLVideoBufferPool : public IVideoBufferPool
@@ -197,4 +196,11 @@ private:
   bool m_felIdrPaddingPushed = false;
   // Free the head of m_packages, keeping m_packagesBytes in step.
   void PopPackageFront();
+  struct DropRange
+  {
+    double startDts{DVD_NOPTS_VALUE};
+    double endDts{DVD_NOPTS_VALUE};
+  };
+  // the dts range of each run of packets added under a drop request, open while the run lasts
+  std::vector<DropRange> m_dropRanges;
 };

@@ -24,6 +24,8 @@
 #include <deque>
 #include <list>
 #include <memory>
+#include <mutex>
+#include <optional>
 
 #include "PlatformDefs.h"
 
@@ -79,6 +81,7 @@ public:
   void FrameMove();
   void FrameWait(std::chrono::milliseconds duration);
   void Render(bool clear, DWORD flags = 0, DWORD alpha = 255, bool gui = true);
+  bool CompositeVideoCapture(KODI::RENDERING::CAPTURE::CaptureResult& result);
 
   void UpdateResolution();
   void TriggerUpdateResolution(float fps, int width, int height, std::string &stereomode);
@@ -104,12 +107,13 @@ public:
 
   int GetSkippedFrames()  { return m_QueueSkip; }
   void DisplayReset() { m_displayReset = true; }
+  //! Any thread: a display mode was applied, so the next FrameMove reads its refresh rate again
+  void OnResetDisplay() { m_displayFpsStale = true; }
 
   bool Configure(const VideoPicture& picture, float fps, unsigned int orientation, int buffers = 0);
   bool AddVideoPicture(const VideoPicture& picture, volatile std::atomic_bool& bStop, EINTERLACEMETHOD deintMethod, bool wait);
   void AddOverlay(std::shared_ptr<CDVDOverlay> o, double pts);
   void ShowVideo(bool enable);
-  void SetDisplayLost(bool lost) { m_displayLost = lost; }
 
   /*!
    * \brief True if any subtitle/overlay is visible on the current presented
@@ -150,10 +154,26 @@ public:
 
   void SetDelay(int delay) { m_videoDelay = delay; }
   int GetDelay() { return m_videoDelay; }
+  // the audio books what it has not followed of the delay changes set so far
+  void CommitDelay() { m_videoDelayCommit = true; }
+
+  /*!
+   * \brief How far ahead of the clock the picture on screen is, in DVD clock units.
+   */
+  double GetDisplayLatency() const { return m_displayLatency; }
+
+  /**
+   * The time in ms from the release of the start picture to its scan-out, without the video
+   * delay; 100 until a renderer is configured or when it does not know its present latency,
+   * empty while a refresh switch is pending that can apply before the clock starts, or the
+   * display fps is stale after a display reset
+   */
+  std::optional<double> GetReleaseLead();
 
   void SetVideoSettings(const CVideoSettings& settings);
 
 protected:
+  class CPresentThread;
 
   void RenderWithoutPicture(bool gui, bool configured);
 
@@ -161,6 +181,7 @@ protected:
   void PresentFields(bool clear, DWORD flags, DWORD alpha);
   void PresentBlend(bool clear, DWORD flags, DWORD alpha);
 
+  void PrepareNextStep();
   void PrepareNextRender();
   bool IsPresenting();
   bool IsGuiLayer();
@@ -173,7 +194,35 @@ protected:
   void ServiceVideoCaptures();
 
   void UpdateLatencyTweak();
+  //! The picture gate of a refresh switch: software decode, or the hardware decoder has started
+  //! its output or timed out since the trigger
+  bool IsSwitchGateOpen() const;
+  //! Render thread: reads the refresh rate of the display mode when the mode changes or is applied
+  //! again
+  void UpdateDisplayFps();
+  //! Under m_statelock: turns the clock sync off and sets the display period to a refresh of
+  //! `displayFps`, writing the clock only when either changes
+  void UpdateDisplayPeriod(double displayFps);
+  //! Release lead in ms of the picture at `index` without the video delay and the per-frame
+  //! adjustment; needs m_pRenderer and m_presentlock
+  double CalcReleaseLead(int index);
+  //! Display latency in DVD time the release of the picture at `index` picks with; needs
+  //! m_pRenderer and m_presentlock
+  double CalcDisplayLatency(int index);
+  //! Presenter thread: the clock and its epoch at the latest vsync edge at or before the read;
+  //! the clock as read while paused or with no vblank published near the read. The vsync adjust
+  //! is the one read with the clock.
+  double GetVsyncEdgeClock(int& epoch, double& vsyncAdjust);
+  //! Under m_statelock: the playing video has a refresh switch configured that
+  //! UpdateResolution has yet to apply
+  bool IsRefreshSwitchPending() const;
   void CheckEnableClockSync();
+
+  //! The vsync thread picks and presents; the render loop draws the frame it last presented
+  void StartPresentThread();
+  void StopPresentThread();
+  void PresentFromVsync();
+  int GuiSource() const { return m_presenting ? m_guiPresentSource : m_presentsource; }
 
   CBaseRenderer *m_pRenderer = nullptr;
   //! Owns the video tap's private FBO; render-thread only, reset in UnInit
@@ -183,14 +232,13 @@ protected:
   mutable CCriticalSection m_statelock;
   mutable CCriticalSection m_presentlock;
   CCriticalSection m_datalock;
-  bool m_bTriggerUpdateResolution = false;
+  std::atomic_bool m_bTriggerUpdateResolution{false};
   bool m_bRenderGUI = true;
   bool m_renderedDebugOverlay = false;
   bool m_renderDebug = false;
   bool m_renderDebugVideo = false;
   XbmcThreads::EndTime<> m_debugTimer;
   std::atomic_bool m_showVideo = {false};
-  std::atomic_bool m_displayLost = {false};
 
   enum EPRESENTSTEP
   {
@@ -219,10 +267,19 @@ protected:
 
   /// Display latency tweak value from AdvancedSettings for the current refresh rate
   /// in milliseconds
-  double m_latencyTweak = 0.0;
+  std::atomic<double> m_latencyTweak{0.0};
   /// Display latency updated in PrepareNextRender in DVD clock units, includes m_latencyTweak
-  double m_displayLatency = 0.0;
+  std::atomic<double> m_displayLatency = 0.0;
+  //! Set by the render thread, read by any thread: the refresh rate of the display mode
+  std::atomic<double> m_displayFps{0.0};
+  //! Render thread: the display mode m_displayFps was read from
+  RESOLUTION m_displayFpsResolution{RES_INVALID};
+  //! Set by any thread at a mode apply, cleared by the render thread when it reads m_displayFps
+  std::atomic_bool m_displayFpsStale{true};
   std::atomic_int m_videoDelay = {};
+  // the video delay the release and the clock sync phase use, presenter or render thread only
+  int m_appliedVideoDelay{0};
+  std::atomic_bool m_videoDelayCommit{false};
 
   int m_QueueSize = 2;
   int m_QueueSkip = 0;
@@ -253,6 +310,11 @@ protected:
   bool m_forceNext = false;
   int m_presentsource = -1;
   int m_presentsourcePast = -1;
+  //! Under m_presentlock: the start picture a forced pick queued, -1 until a start queues one
+  int m_startSource{-1};
+  //! Under m_presentlock: the vsync presenter handed the start picture to the plane, the renderer
+  //! kept it and the decoder reported it as a progressive frame, which the kernel shows by itself
+  bool m_startShowsAlone{false};
   XbmcThreads::ConditionVariable m_presentevent;
   CEvent m_flushEvent;
   CEvent m_initEvent;
@@ -263,21 +325,13 @@ protected:
   struct CClockSync
   {
     void Reset();
-    double m_error = 0.0;
-    double m_ref = 0.0;
-    bool m_refValid = false;
-    bool m_adjustSeeded = false;
-    int m_disabledFrames = 0;
-    int m_idleMoves = 0; // FrameMoves with sync on and no frame prepared
-    // phase seed: the current block of samples, and the previous block's mean
-    double m_seedSum = 0.0;
-    int m_seedCount = 0;
-    double m_seedPrev = 0.0;
-    bool m_seedPrevValid = false;
-    unsigned int m_phaseGeneration = 0; // the clock's, when this state was built
-    int m_errCount = 0;
-    double m_syncOffset = 0.0;
-    bool m_enabled = false;
+    double m_error;
+    int m_errCount;
+    double m_syncOffset;
+    bool m_enabled;
+    double m_phasePeriod;
+    // the display period set while the clock sync is off, 0 after a reset
+    double m_displayPeriod;
   };
   CClockSync m_clockSync;
 
@@ -285,4 +339,24 @@ protected:
   // start, so a wall-clock step must not be able to expire it early.
   std::chrono::time_point<std::chrono::steady_clock> m_videostarted;
   bool m_displayReset = false;
+
+  //! Held across every start and stop of the thread and the renderer deletes that follow;
+  //! never taken by the thread itself or while holding another render manager lock
+  std::mutex m_presentThreadLock;
+  std::unique_ptr<CPresentThread> m_presentThread;
+  std::atomic_bool m_presenting{false};
+  //! Set by the render loop around a display mode switch, under m_statelock; the vsync thread
+  //! does not pick meanwhile
+  bool m_switching{false};
+  int m_guiPresentSource{-1};
+  //! Vsync thread, under m_presentlock: the frame on the video plane when a GUI flip made now
+  //! latches
+  int m_planeSource{-1};
+  //! Under m_presentlock: a discarded frame left on the plane until a new one replaces it
+  int m_offTimelineSource{-1};
+  //! Under m_presentlock: the clock with the vsync adjust and its epoch of the last release
+  //! decision, and whether the current vsync step made one
+  double m_releaseClock{0.0};
+  int m_releaseClockEpoch{0};
+  bool m_releaseClockTaken{false};
 };

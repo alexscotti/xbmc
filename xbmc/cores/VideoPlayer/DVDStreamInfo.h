@@ -104,7 +104,7 @@ public:
   std::shared_ptr<AVContentLightMetadata> contentLightMetadata;
   std::string stereo_mode; // stereoscopic 3d mode
   AVDOVIDecoderConfigurationRecord dovi{};
-  CDVDClock *pClock;
+  CDVDClock *pClock{nullptr};
 
   // AUDIO
   int channels;

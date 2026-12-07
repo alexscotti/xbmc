@@ -93,6 +93,18 @@ void CActiveAEBufferPool::ReturnBuffer(CSampleBuffer *buffer)
   m_freeSamples.push_back(buffer);
 }
 
+// a passthrough buffer holds one frame in bytes, a pause burst or nothing
+float CActiveAEBufferPool::GetPlayingTime(const CSampleBuffer* buffer) const
+{
+  if (m_format.m_dataFormat != AE_FMT_RAW)
+    return static_cast<float>(buffer->pkt->nb_samples) / buffer->pkt->config.sample_rate;
+
+  if (buffer->pkt->nb_samples > 0)
+    return static_cast<float>(m_format.m_streamInfo.GetDuration() / 1000);
+
+  return static_cast<float>(buffer->pkt->pause_burst_ms) / 1000;
+}
+
 bool CActiveAEBufferPool::Create(unsigned int totaltime)
 {
   CSampleBuffer *buffer;
@@ -307,15 +319,18 @@ bool CActiveAEBufferPoolResample::ResampleBuffers(int64_t timestamp)
         }
 
         // pts of last sample we added to the buffer
-        m_lastSamplePts += static_cast<int64_t>(in->pkt->nb_samples - in->pkt_start_offset) * 1000 /
-                           in->pkt->config.sample_rate;
+        if (m_lastSamplePts)
+          *m_lastSamplePts +=
+              (in->pkt->nb_samples - in->pkt_start_offset) * 1000.0 / in->pkt->config.sample_rate;
       }
 
       // calculate pts for last sample in m_procSample
       int bufferedSamples = m_resampler->GetBufferedSamples();
       m_procSample->pkt_start_offset = m_procSample->pkt->nb_samples;
-      m_procSample->timestamp =
-          m_lastSamplePts - static_cast<int64_t>(bufferedSamples) * 1000 / m_format.m_sampleRate;
+      m_procSample->timestamp = 0;
+      if (m_lastSamplePts)
+        m_procSample->timestamp =
+            *m_lastSamplePts - bufferedSamples * 1000.0 / m_format.m_sampleRate;
 
       if ((m_drain || m_changeResampler) && m_empty)
       {
@@ -384,43 +399,17 @@ float CActiveAEBufferPoolResample::GetDelay()
   float delay = 0;
   std::deque<CSampleBuffer*>::iterator itBuf;
 
-  // RAW: one buffer == one IEC61937/MAT packet, duration m_streamInfo.GetDuration().
-  // See CActiveAEStreamBuffers::GetDelay for why nb_samples/config.sample_rate is
-  // not a duration in RAW mode.
-  //
-  // DEFENSIVE ONLY: in MODE_RAW no resampler is ever built (input and output
-  // formats are identical after the ctor mangling), so ResampleBuffers drains
-  // m_inputSamples straight through and all three containers here are empty by
-  // the time CActiveAEStreamBuffers::GetDelay calls us. The fix that actually
-  // bites is in CActiveAEStreamBuffers::GetDelay - start debugging there, not
-  // here. This guard exists so a future RAW path that retains buffers in-pool
-  // cannot silently reintroduce the defect.
-  //
-  // m_format is the OUTPUT format for this pool (see the ctor); m_inputFormat is
-  // the input. They are identical in MODE_RAW, but keep the two deques keyed on
-  // their own format so a mode where only one side is RAW stays correct.
-  const bool inIsRaw = m_inputFormat.m_dataFormat == AE_FMT_RAW;
-  const bool outIsRaw = m_format.m_dataFormat == AE_FMT_RAW;
-  const float rawInPacketTime =
-      inIsRaw ? static_cast<float>(m_inputFormat.m_streamInfo.GetDuration()) / 1000.0f : 0.0f;
-  const float rawOutPacketTime =
-      outIsRaw ? static_cast<float>(m_format.m_streamInfo.GetDuration()) / 1000.0f : 0.0f;
-
   if (m_procSample)
-    delay += outIsRaw
-                 ? rawOutPacketTime
-                 : (float)m_procSample->pkt->nb_samples / m_procSample->pkt->config.sample_rate;
+    delay += (float)m_procSample->pkt->nb_samples / m_procSample->pkt->config.sample_rate;
 
   for(itBuf=m_inputSamples.begin(); itBuf!=m_inputSamples.end(); ++itBuf)
   {
-    delay += inIsRaw ? rawInPacketTime
-                     : (float)(*itBuf)->pkt->nb_samples / (*itBuf)->pkt->config.sample_rate;
+    delay += GetPlayingTime(*itBuf);
   }
 
   for(itBuf=m_outputSamples.begin(); itBuf!=m_outputSamples.end(); ++itBuf)
   {
-    delay += outIsRaw ? rawOutPacketTime
-                      : (float)(*itBuf)->pkt->nb_samples / (*itBuf)->pkt->config.sample_rate;
+    delay += GetPlayingTime(*itBuf);
   }
 
   if (m_resampler)
@@ -449,6 +438,7 @@ void CActiveAEBufferPoolResample::Flush()
     m_outputSamples.front()->Return();
     m_outputSamples.pop_front();
   }
+  m_lastSamplePts.reset();
   if (m_resampler)
     ChangeResampler();
 }
@@ -545,23 +535,13 @@ bool CActiveAEBufferPoolAtempo::ProcessBuffers()
       else
       {
         in->pkt_start_offset = 0;
-        in->timestamp = m_lastSamplePts;
+        if (m_lastSamplePts)
+          in->timestamp = *m_lastSamplePts;
       }
 
-      // RAW carries one IEC61937/MAT packet per buffer, and nb_samples is a BYTE
-      // count against the ENCODED rate - see CActiveAEStreamBuffers::GetDelay.
-      // Advancing by nb_samples/m_sampleRate would step TrueHD by 1280 ms per
-      // packet instead of 20 ms. That inflated value is only ever read by the
-      // else branch above, and a buffer reaches it at most once per flush (the
-      // next packet carries a real timestamp and reassigns m_lastSamplePts), so
-      // this cannot accumulate - but a single substitution would still hand
-      // ActiveAE.cpp's sync-error calculation a fabricated +1.28 s, which scales
-      // below the SYNC_INSYNC clamp and would be absorbed without a warning.
-      if (m_format.m_dataFormat == AE_FMT_RAW)
-        m_lastSamplePts += static_cast<int64_t>(m_format.m_streamInfo.GetDuration());
-      else
-        m_lastSamplePts += static_cast<int64_t>(in->pkt->nb_samples - in->pkt_start_offset) * 1000 /
-                           m_format.m_sampleRate;
+      if (m_lastSamplePts)
+        *m_lastSamplePts +=
+            (in->pkt->nb_samples - in->pkt_start_offset) * 1000.0 / m_format.m_sampleRate;
 
       m_outputSamples.push_back(in);
       busy = true;
@@ -627,15 +607,18 @@ bool CActiveAEBufferPoolAtempo::ProcessBuffers()
           in->pkt_start_offset = 0;
 
         // pts of last sample we added to the buffer
-        m_lastSamplePts += static_cast<int64_t>(in->pkt->nb_samples - in->pkt_start_offset) * 1000 /
-                           m_format.m_sampleRate;
+        if (m_lastSamplePts)
+          *m_lastSamplePts +=
+              (in->pkt->nb_samples - in->pkt_start_offset) * 1000.0 / m_format.m_sampleRate;
       }
 
       // calculate pts for last sample in m_procSample
       int bufferedSamples = m_pTempoFilter->GetBufferedSamples();
       m_procSample->pkt_start_offset = m_procSample->pkt->nb_samples;
-      m_procSample->timestamp =
-          m_lastSamplePts - static_cast<int64_t>(bufferedSamples) * 1000 / m_format.m_sampleRate;
+      m_procSample->timestamp = 0;
+      if (m_lastSamplePts)
+        m_procSample->timestamp =
+            *m_lastSamplePts - bufferedSamples * 1000.0 / m_format.m_sampleRate;
 
       if ((m_drain || m_changeFilter) && m_empty)
       {
@@ -707,6 +690,7 @@ void CActiveAEBufferPoolAtempo::Flush()
     m_outputSamples.front()->Return();
     m_outputSamples.pop_front();
   }
+  m_lastSamplePts.reset();
   if (m_pTempoFilter)
     ChangeFilter();
 }
@@ -715,29 +699,17 @@ float CActiveAEBufferPoolAtempo::GetDelay()
 {
   float delay = 0;
 
-  // RAW: one buffer == one IEC61937/MAT packet - see CActiveAEStreamBuffers::GetDelay.
-  //
-  // DEFENSIVE ONLY, as in CActiveAEBufferPoolResample::GetDelay: this pool is
-  // always constructed, but at tempo 1.0 the filter is inactive and
-  // ProcessBuffers drains every container straight through, so all three are
-  // empty by the time we are called. This pool has a single format, so m_format
-  // legitimately covers both deques.
-  const bool isRaw = m_format.m_dataFormat == AE_FMT_RAW;
-  const float rawPacketTime =
-      isRaw ? static_cast<float>(m_format.m_streamInfo.GetDuration()) / 1000.0f : 0.0f;
-
   if (m_procSample)
-    delay += isRaw ? rawPacketTime
-                   : (float)m_procSample->pkt->nb_samples / m_procSample->pkt->config.sample_rate;
+    delay += (float)m_procSample->pkt->nb_samples / m_procSample->pkt->config.sample_rate;
 
   for (auto &buf : m_inputSamples)
   {
-    delay += isRaw ? rawPacketTime : (float)buf->pkt->nb_samples / buf->pkt->config.sample_rate;
+    delay += GetPlayingTime(buf);
   }
 
   for (auto &buf : m_outputSamples)
   {
-    delay += isRaw ? rawPacketTime : (float)buf->pkt->nb_samples / buf->pkt->config.sample_rate;
+    delay += GetPlayingTime(buf);
   }
 
   if (m_pTempoFilter->IsActive())

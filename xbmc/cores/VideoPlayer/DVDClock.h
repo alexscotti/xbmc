@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "VsyncPhase.h"
 #include "threads/CriticalSection.h"
 
 #include <memory>
@@ -24,13 +25,19 @@ public:
 
   double GetClock(bool interpolated = true);
   double GetClock(double& absolute, bool interpolated = true);
+  //! The clock plus the vsync adjust, read together
+  double GetClockWithVsyncAdjust();
+  //! The clock, the epoch of its mapping and the vsync adjust, read together
+  double GetClock(int& epoch, double& vsyncAdjust);
+  //! As GetClock(epoch, vsyncAdjust), with the speed the clock runs at, 0 while paused
+  double GetClock(int& epoch, double& vsyncAdjust, double& speed);
 
-  double ErrorAdjust(double error, const char* log);
+  //! A `handedOver` error is never skipped as a minor update. An `exact` error is moved by in
+  //! full, as the audio engine already quantised it.
+  double ErrorAdjust(double error, const char* log, bool handedOver = false, bool exact = false);
   void Discontinuity(double clock, double absolute);
-  void Discontinuity(double clock = 0LL)
-  {
-    Discontinuity(clock, GetAbsoluteClock());
-  }
+  //! A new clock mapping, which drops the vsync phase read on the old one
+  void Discontinuity(double clock = 0LL);
 
   void Reset() { m_bReset = true; }
   void SetSpeed(int iSpeed);
@@ -50,35 +57,16 @@ public:
   double GetFrequency() { return (double)m_systemFrequency ; }
 
   bool GetClockInfo(int& MissedVblanks, double& ClockSpeed, double& RefreshRate) const;
-  //! phaseGeneration: GetVsyncPhaseGeneration() when the phase was measured
-  void SetVsyncAdjust(double adjustment, unsigned int phaseGeneration);
-  double GetVsyncAdjust();
-  //! renderer reset: no phase, and the display's phase is still to come
-  void ResetVsyncAdjust();
-  //! no phase; settled = none is coming either (clock sync is off)
-  void ClearVsyncAdjust(bool settled);
-  //! the display is lost: no phase, and the returning display's is to come
-  void LoseVsyncAdjust();
-  //! the renderer was reset and has not published this display's phase yet
-  bool IsVsyncAdjustPending() const;
-  //! changes whenever the phase is dropped, reset or carried across a pause:
-  //! samples measured under an older generation belong to a phase that no
-  //! longer holds. hasPhase: a phase is held (carried, or not yet dropped).
-  unsigned int GetVsyncPhaseGeneration(bool& hasPhase) const;
-  //! no phase is coming soon (no frame is being played): stop waiting for one
-  void SettleVsyncAdjust();
+  void SetVsyncAdjust(double adjustment);
+  CVsyncPhase& GetVsyncPhase() { return m_vsyncPhase; }
 
   void Pause(bool pause);
   bool IsPaused() const;
+  //! Whether Pause() holds the clock
+  bool IsHeld() const;
   void Advance(double time);
 
 protected:
-  //! caller holds m_critSection
-  void DropVsyncPhase(bool settled);
-  //! a phase reduced to one frame, on the side of the phase held (or last held)
-  double ReduceVsyncAdjust(double adjustment) const;
-  //! caller holds m_critSection
-  void Rebase(double clock, double absolute);
   double SystemToAbsolute(int64_t system) const;
   int64_t AbsoluteToSystem(double absolute) const;
   double SystemToPlaying(int64_t system);
@@ -101,13 +89,12 @@ protected:
   int64_t m_lastSystemTime;
   double m_speedAdjust;
   double m_vSyncAdjust;
-  bool m_vSyncAdjustPending = false;
-  bool m_vSyncAdjustHasPhase = false;
-  double m_vSyncAdjustHint = 0.0; // the phase last held before a drop
-  bool m_vSyncAdjustHintValid = false;
-  unsigned int m_vSyncPhaseGeneration = 0;
   double m_frameTime;
 
   double m_maxspeedadjust;
   CCriticalSection m_speedsection;
+
+  friend class CVsyncPhase;
+  int m_clockEpoch{0};
+  CVsyncPhase m_vsyncPhase{*this};
 };

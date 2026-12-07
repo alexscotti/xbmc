@@ -685,6 +685,7 @@ void CDVDVideoCodecAmlogic::Close(void)
     m_Codec->CloseDecoder(), m_Codec = nullptr;
 
   m_videobuffer.iFlags = 0;
+  m_dropRanges.clear();
 
   if (m_mpeg2_sequence)
     delete m_mpeg2_sequence, m_mpeg2_sequence = NULL;
@@ -1367,6 +1368,29 @@ bool CDVDVideoCodecAmlogic::AddData(const DemuxPacket &packet)
 
   if (data_added && packet.pData)
   {
+    // pictures leave the decoder long after their packets, so a drop request reaches
+    // them through the dts range of the packets added under it
+    const double dts = packet.dts != DVD_NOPTS_VALUE ? packet.dts : packet.pts;
+    if (dts != DVD_NOPTS_VALUE)
+    {
+      const bool open = !m_dropRanges.empty() && m_dropRanges.back().endDts == DVD_NOPTS_VALUE;
+      if (m_codecControlFlags & DVD_CODEC_CTRL_DROP)
+      {
+        if (!open)
+        {
+          m_dropRanges.push_back({dts, DVD_NOPTS_VALUE});
+          CLog::Log(LOGDEBUG, LOGVIDEO, "CDVDVideoCodecAmlogic::{}: drop from dts {:.3f}",
+                    __FUNCTION__, dts / DVD_TIME_BASE);
+        }
+      }
+      else if (open)
+      {
+        m_dropRanges.back().endDts = dts;
+        CLog::Log(LOGDEBUG, LOGVIDEO, "CDVDVideoCodecAmlogic::{}: drop until dts {:.3f}",
+                  __FUNCTION__, dts / DVD_TIME_BASE);
+      }
+    }
+
     m_pendingMeta.Inherit(m_lastMeta);
     m_lastMeta = m_pendingMeta;
     // mergedPts, not packet.pts: when the EL completes a dual-layer pair,
@@ -1479,6 +1503,7 @@ void CDVDVideoCodecAmlogic::Reset(void)
   m_has_keyframe = false;
   m_metadataSequencer.Reset();
   m_pendingMeta = m_streamMeta;
+  m_dropRanges.clear();
   if (m_bitstream)
   {
     switch(m_hints.codec)
@@ -1574,6 +1599,13 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecAmlogic::GetPicture(VideoPicture* pVideoP
   if (!m_Codec)
     return VC_ERROR;
 
+  // a dropped picture is never rendered, and at the end of the stream no next picture releases it
+  if (pVideoPicture->videoBuffer && (pVideoPicture->iFlags & DVP_FLAG_DROPPED))
+  {
+    pVideoPicture->videoBuffer->Release();
+    pVideoPicture->videoBuffer = nullptr;
+  }
+
   VCReturn retVal = m_Codec->GetPicture(&m_videobuffer);
 
   // A starved decoder returns VC_FLUSHED once per decoder-timeout period and
@@ -1628,10 +1660,22 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecAmlogic::GetPicture(VideoPicture* pVideoP
     pVideoPicture->videoBuffer = nullptr;
     pVideoPicture->SetParams(m_videobuffer);
 
+    if (!m_dropRanges.empty() && pVideoPicture->pts != DVD_NOPTS_VALUE)
+    {
+      // amlvideo may rebuild the pts from 90 kHz, up to one tick below the packet pts
+      constexpr double PTS_90KHZ_TICK = DVD_TIME_BASE / 90000.0;
+      const double pts = pVideoPicture->pts + PTS_90KHZ_TICK;
+      std::erase_if(m_dropRanges, [pts](const DropRange& range)
+                    { return range.endDts != DVD_NOPTS_VALUE && pts >= range.endDts; });
+      if (std::ranges::any_of(m_dropRanges,
+                              [pts](const DropRange& range) { return pts >= range.startDts; }))
+        pVideoPicture->iFlags |= DVP_FLAG_DROPPED;
+    }
+
     pVideoPicture->videoBuffer = m_videoBufferPool->Get();
     static_cast<CAMLVideoBuffer*>(pVideoPicture->videoBuffer)->Set(this, m_Codec,
      m_Codec->GetOMXPts(), m_Codec->GetAmlDuration(), m_Codec->GetBufferIndex(),
-     m_Codec->GetSessionGeneration(), m_Codec->LastPictureStarved());
+     m_Codec->GetSessionGeneration(), m_Codec->IsProgressive());
   }
 
   // check for mpeg2 aspect ratio changes
@@ -1663,11 +1707,6 @@ void CDVDVideoCodecAmlogic::SetCodecControl(int flags)
   {
     CLog::Log(LOGDEBUG, LOGVIDEO, "{} {:x}->{:x}",  __func__, m_codecControlFlags, flags);
     m_codecControlFlags = flags;
-
-    if (flags & DVD_CODEC_CTRL_DROP)
-      m_videobuffer.iFlags |= DVP_FLAG_DROPPED;
-    else
-      m_videobuffer.iFlags &= ~DVP_FLAG_DROPPED;
 
     if (m_Codec)
       m_Codec->SetDrain((flags & DVD_CODEC_CTRL_DRAIN) != 0);

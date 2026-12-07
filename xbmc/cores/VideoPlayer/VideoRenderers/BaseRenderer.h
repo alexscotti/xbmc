@@ -62,6 +62,8 @@ public:
   virtual void AddVideoPicture(const VideoPicture &picture, int index) = 0;
   virtual bool IsPictureHW(const VideoPicture& picture) { return false; }
   virtual void UnInit() = 0;
+  //! Called before the renderer is deleted to be replaced by a new one for the same playback.
+  virtual void PrepareForReconfigure() {}
   //! Video playback is over (not a reconfigure between segments): release any
   //! process-wide display state the renderer set up. Called on the render thread
   //! just before the renderer is deleted by CRenderManager::UnInit.
@@ -83,6 +85,39 @@ public:
   {
     return false;
   }
+  //! Composite externally rendered video into a finished framebuffer capture.
+  virtual bool CompositeVideoCapture(KODI::RENDERING::CAPTURE::CaptureResult& result)
+  {
+    return true;
+  }
+  //! Renderers whose display plane latches frames on its own vsync can have
+  //! frames presented from a thread woken by that vsync. Returns false to
+  //! keep presenting from the render loop.
+  virtual bool StartVsyncPresent() { return false; }
+  //! Interrupts WaitVsync(); it returns false from then on
+  virtual void StopVsyncPresent() {}
+  //! Blocks until the plane's next vsync, a wake or a liveness bound; false when stopped
+  virtual bool WaitVsync() { return false; }
+  enum class VsyncPresentWake
+  {
+    VSYNC,
+    STEP,
+    TIMEOUT,
+  };
+  //! What ended the last wait that returned true, for the vsync thread
+  virtual VsyncPresentWake GetVsyncPresentWake() const { return VsyncPresentWake::STEP; }
+  //! Hands the frame at `index` to the plane, from the vsync thread; false if no new picture
+  virtual bool PresentFrame(int index) { return false; }
+  //! Makes the vsync thread run a step now instead of at the next vsync
+  virtual void WakeVsyncPresent() {}
+  //! Vsyncs from the release of a frame to its scan-out, -1 when unknown
+  virtual int GetPresentLatency() const { return -1; }
+  //! Milliseconds a stage after the release (a deinterlacer) holds the frame before the one at
+  //! `index` until that one is released, known for the next frame to queue and the last queued
+  virtual double GetPresentHold(int index) const { return 0.0; }
+  //! True if the decoder reported the frame at `index` as a progressive frame, false for a field
+  //! or a frame with no field reported
+  virtual bool IsProgressiveFrame(int index) const { return false; }
   // Render info, can be called before configure
   virtual CRenderInfo GetRenderInfo() { return CRenderInfo(); }
   virtual void Update() = 0;

@@ -51,17 +51,6 @@ CActiveAEStream::CActiveAEStream(AEAudioFormat* format, unsigned int streamid, C
   m_lastPts = 0;
   m_lastPtsJump = 0;
   m_clockSpeed = 1.0;
-  m_resumeSyncTarget = 0.0;
-  m_resumeSyncTargetValid = false;
-  m_useResumeSyncTarget = false;
-  m_resumeSyncChecks = 0;
-  m_captureAfterSinkReopen = false;
-  m_muteWindows = 0;
-  m_mutePhaseWindows = 0;
-  m_muteLastError = 0.0;
-  m_muteLastPhase = 0.0;
-  m_mutePauseCarry = 0.0;
-  m_syncWaitSilence = false;
 }
 
 void CActiveAEStream::IncFreeBuffers()
@@ -489,6 +478,8 @@ void CActiveAEStream::Flush()
     m_currentBuffer = NULL;
     m_leftoverBytes = 0;
     m_activeAE->FlushStream(this);
+    // The engine resets the ratio on a flush, so a request for the old one has to get through
+    m_streamResampleRatio = 1.0;
     m_streamIsFlushed = true;
   }
 }
@@ -691,36 +682,9 @@ float CActiveAEStreamBuffers::GetDelay()
 {
   float delay = 0;
 
-  // For RAW (bitstream passthrough) a buffer holds exactly one IEC61937/MAT
-  // packet, and its duration is m_streamInfo.GetDuration() (milliseconds).
-  //
-  // nb_samples/config.sample_rate has no time meaning here: the RAW pool ctor
-  // forces m_frameSize=1 / m_frames=MAX_IEC61937_PACKET (ActiveAEBuffer.cpp) so
-  // nb_samples counts BYTES, while config.sample_rate stays the ENCODED rate
-  // (48000), not the 192000 Hz wire rate. It is therefore always an
-  // overstatement, by a codec-dependent factor. Worst case is a full pool of
-  // 65536 bytes reported as 65536/48000 = 1.365 s against a true 20 ms, i.e.
-  // about 68x. (65536 is the DTS-HD subtype 5 burst, the largest IEC 61937
-  // defines; TrueHD MAT's own burst is 61440 and no longer equals the pool.)
-  //
-  // This lands in VideoPlayer as str.m_bufferedTime via CEngineStats::
-  // UpdateStream -> GetDelay(status, stream), where it sets the A/V start anchor
-  // and throttles buffer hand-out against MAX_CACHE_LEVEL. It does NOT reach the
-  // AE sync servo, which reads the sink-only GetDelay(status) overload.
-  //
-  // The engine already special-cases RAW the same way elsewhere; the closest
-  // match is ActiveAE.cpp:2002, which keys on this same format object's
-  // m_dataFormat. See also CActiveAEBufferPool::Create and CActiveAEStream::
-  // AddData. (CEngineStats::UpdateStream reaches the same result through a
-  // different discriminator - m_pcmOutput plus m_sinkFormat - which coincides
-  // with this one only because MODE_RAW sets outputFormat = inputFormat.)
-  const bool isRaw = m_inputFormat.m_dataFormat == AE_FMT_RAW;
-  const float rawPacketTime =
-      isRaw ? static_cast<float>(m_inputFormat.m_streamInfo.GetDuration()) / 1000.0f : 0.0f;
-
   for (auto &buf : m_inputSamples)
   {
-    delay += isRaw ? rawPacketTime : (float)buf->pkt->nb_samples / buf->pkt->config.sample_rate;
+    delay += m_resampleBuffers->GetPlayingTime(buf);
   }
 
   delay += m_resampleBuffers->GetDelay();
@@ -728,7 +692,7 @@ float CActiveAEStreamBuffers::GetDelay()
 
   for (auto &buf : m_outputSamples)
   {
-    delay += isRaw ? rawPacketTime : (float)buf->pkt->nb_samples / buf->pkt->config.sample_rate;
+    delay += m_atempoBuffers->GetPlayingTime(buf);
   }
 
   return delay;

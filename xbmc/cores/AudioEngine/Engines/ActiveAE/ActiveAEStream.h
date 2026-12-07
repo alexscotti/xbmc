@@ -15,6 +15,7 @@
 #include "cores/AudioEngine/Utils/AELimiter.h"
 #include "threads/Event.h"
 
+#include <algorithm>
 #include <atomic>
 #include <deque>
 
@@ -31,8 +32,16 @@ public:
   }
   void Add(double error)
   {
+    if (!m_count)
+      m_window.Set(m_interval);
+    if (m_partCount && m_part.IsTimePast())
+      EndPart();
+    if (!m_partCount)
+      m_part.Set(std::chrono::milliseconds(100));
     m_buffer += error;
     m_count++;
+    m_partBuffer += error;
+    m_partCount++;
   }
 
   void Flush(std::chrono::milliseconds interval = std::chrono::milliseconds(100))
@@ -40,22 +49,32 @@ public:
     m_buffer = 0.0;
     m_lastError = 0.0;
     m_count  = 0;
+    m_interval = interval;
     m_timer.Set(interval);
+    m_partBuffer = 0.0;
+    m_partCount = 0;
+    m_parts = 0;
   }
 
   void SetErrorInterval(std::chrono::milliseconds interval = std::chrono::milliseconds(100))
   {
     m_buffer = 0.0;
     m_count = 0;
-    m_timer.Set(interval);
+    m_interval = interval;
+    m_partBuffer = 0.0;
+    m_partCount = 0;
+    m_parts = 0;
   }
 
   bool Get(double& error, std::chrono::milliseconds interval = std::chrono::milliseconds(100))
   {
-    if(m_timer.IsTimePast())
+    if (m_count && m_window.IsTimePast())
     {
+      if (m_partCount)
+        EndPart();
+      m_lastSpread = (m_partMax - m_partMin) / 2;
+      m_lastCount = m_count;
       error = Get();
-      m_lastWindowEmpty = (m_count == 0);
       Flush(interval);
       m_lastError = error;
       return true;
@@ -67,7 +86,15 @@ public:
     }
   }
 
-  bool LastWindowEmpty() const { return m_lastWindowEmpty; }
+  // The error averaged so far, before the interval of Get() is over.
+  bool GetSoFar(double& error) const
+  {
+    if (!m_count)
+      return false;
+
+    error = Get();
+    return true;
+  }
 
   double GetLastError(unsigned int &time)
   {
@@ -80,6 +107,13 @@ public:
     m_lastError += correction;
   }
 
+  // Half the range of the 100 ms means in the error last averaged, and its measurements.
+  double GetLastSpread(int& count) const
+  {
+    count = m_lastCount;
+    return m_lastSpread;
+  }
+
 protected:
   double Get() const
   {
@@ -88,11 +122,32 @@ protected:
     else
       return 0.0;
   }
+  void EndPart()
+  {
+    const double mean = m_partBuffer / m_partCount;
+    m_partMin = m_parts ? std::min(m_partMin, mean) : mean;
+    m_partMax = m_parts ? std::max(m_partMax, mean) : mean;
+    m_parts++;
+    m_partBuffer = 0.0;
+    m_partCount = 0;
+  }
   double m_buffer;
   double m_lastError;
   int m_count;
-  bool m_lastWindowEmpty = false;
+  // restarted only when an error is published, its start time tells the player of a new error
   XbmcThreads::EndTime<> m_timer;
+  // the averaging window opens at its first measurement
+  XbmcThreads::EndTime<> m_window;
+  std::chrono::milliseconds m_interval{100};
+  // parts as long as the start sync measurement, whose means one outlier barely moves
+  XbmcThreads::EndTime<> m_part;
+  double m_partBuffer{0.0};
+  int m_partCount{0};
+  int m_parts{0};
+  double m_partMin{0.0};
+  double m_partMax{0.0};
+  double m_lastSpread{0.0};
+  int m_lastCount{0};
 };
 
 class CActiveAEStreamBuffers
@@ -258,38 +313,32 @@ protected:
   enum AVAudioServiceType m_audioServiceType;
   bool m_forceResampler;
   IAEClockCallback *m_pClock;
+  // set by the player's free; a free that times out leaves the stream to the engine while the
+  // player's clock goes, so the engine reads no clock of a freed stream
+  std::atomic_bool m_freed{false};
   CSyncError m_syncError;
   double m_lastSyncError;
   CAESyncInfo::AESyncState m_syncState;
-  // Pause/resume re-runs start-sync from scratch, which lands anywhere in the
-  // accept band - an independent redraw of the parked A/V offset. The viewer
-  // is calibrated to the PRE-pause alignment, so the perceptual defect is the
-  // step, not the park. Remember the alignment and land the resume start-sync
-  // AT it instead of at a fresh draw around zero.
-  //
-  // The target is anchored ONCE per anchor epoch - at the first SETTLED
-  // INSYNC measurement after stream start or a flush (seek) - never
-  // re-snapshotted from a resume landing. Re-snapshotting would integrate the
-  // walk's one-sided landing residual across pause cycles (the resume walk
-  // always approaches from above, so each landing rests a few ms above its
-  // aim point) and ratchet the absolute park into the player's 50ms
-  // correction gate. The landing itself is provisional (measured against a
-  // refilling sink); the first settled measurements confirm it and re-land
-  // if it diverged (m_resumeSyncChecks bounds the re-land budget).
-  double m_resumeSyncTarget;        // accumulator currency (0.45-scaled for TrueHD)
-  bool m_resumeSyncTargetValid;     // set at the epoch's first landing, cleared by flush
-  bool m_useResumeSyncTarget;       // armed at pause, cleared once the landing is
-                                    // confirmed by a settled INSYNC measurement
-  int m_resumeSyncChecks;           // re-land budget for the post-settle confirmation
-  bool m_captureAfterSinkReopen;    // unarmed start-sync after a sink reopen: capture the
-                                    // epoch target past the refill transient
-  int m_muteWindows;                // RAW start sync: windows measured while muted
-  int m_mutePhaseWindows;           // RAW start sync: windows spent waiting for the video phase
-  double m_muteLastError;           // RAW start sync: previous muted window's error
-  double m_muteLastPhase;           // RAW start sync: clock display phase at that window's end
-  double m_mutePauseCarry;          // RAW start sync: pause time owed from whole-ms truncation
-  bool m_syncWaitSilence;           // the delay walk wants silence but the pool is empty:
-                                    // hold the stream's audio until a buffer returns
+  // Whether an error was left to the player's clock and no error was averaged since
+  bool m_lateStartHandedOver{false};
+  // whether the error handed over is for the clock to move by in full
+  bool m_exactHandover{false};
+  // the part of the muted frames' duration their whole-millisecond pause bursts left out
+  double m_pauseBurstCarry{0.0};
+  // whether every frame since the sync start was paused or skipped
+  bool m_silentSinceSyncStart{false};
+  // whether m_lastSyncError holds an error measured since adjusting started
+  bool m_syncErrorBooked{false};
+  // whether the start of decoded audio follows a seek, until its first measurement
+  bool m_seekStart{false};
+  // the clock sync phase the start sync measures against
+  int m_syncPhaseId{0};
+  // the sink reports counted when the start sync began
+  unsigned int m_syncSinkReports{0};
+  // the sum in ms of the clock sync phase shifts the audio follows
+  double m_syncShift{0.0};
+  // ms of silence a phase shift still owes, negative for audio it still has to skip
+  double m_shiftPad{0.0};
 };
 }
 

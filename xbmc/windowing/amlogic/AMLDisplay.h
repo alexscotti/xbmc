@@ -10,6 +10,7 @@
 #include <gbm.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+#include <atomic>
 #include <memory>
 #include <unistd.h>
 #include <utility>
@@ -93,6 +94,7 @@ public:
     std::unique_lock<CCriticalSection> lock(m_drmSection);
     return CrtcIdForProperties();
   }
+  int aml_get_drmDevice_crtc_index() const { return m_crtcIndex; }
   void aml_init_drmDevice();
   void aml_drmDevice_vsync();
   std::string aml_get_drmDevice_mode();
@@ -122,6 +124,7 @@ public:
     int fd{-1};
     return std::exchange(m_outFenceFd, fd);
   }
+  int GetOutFenceFd() const { return m_outFenceFd; }
 private:
   void CleanAndClose();
   void aml_init_drmDevice_display();
@@ -165,6 +168,8 @@ private:
   drmModeConnection m_connection{DRM_MODE_DISCONNECTED};
   drmModeEncoderPtr m_encoder{nullptr};
   drmModeCrtcPtr m_crtc{nullptr};
+  //! index of m_crtc in the device's CRTC list
+  std::atomic<int> m_crtcIndex{0};
   drmModeCrtcPtr m_orig_crtc{nullptr};
   drmModePlanePtr m_plane{nullptr};
 
@@ -180,6 +185,7 @@ public:
   void aml_refresh_display_caps();
   int aml_get_Device_handle() const { return m_amlDRMUtils->aml_get_drmDevice_handle(); }
   uint32_t aml_get_Device_crtc_id() const { return m_amlDRMUtils->aml_get_drmDevice_crtc_id(); }
+  int aml_get_crtc_index() const { return m_amlDRMUtils->aml_get_drmDevice_crtc_index(); }
   void aml_init_drmDevice() { m_amlDRMUtils->aml_init_drmDevice(); }
   void aml_drmDevice_vsync() { m_amlDRMUtils->aml_drmDevice_vsync(); };
   bool aml_get_display_connected() const { return m_amlDRMUtils->aml_get_drmDevice_connected(); }
@@ -214,6 +220,8 @@ public:
       m_stereo_mode, active); }
   void SetInFenceFd(int fd) { m_amlDRMUtils->SetInFenceFd(fd); }
   int TakeOutFenceFd() const { return m_amlDRMUtils->TakeOutFenceFd(); }
+  //! Out-fence of the last flip, still owned by the display
+  int GetOutFenceFd() const { return m_amlDRMUtils->GetOutFenceFd(); }
   bool GetHotPlug() { bool ret = m_bHotPlug; m_bHotPlug = false; return ret; }
   void SetHotPlug() { m_bHotPlug = true; }
 

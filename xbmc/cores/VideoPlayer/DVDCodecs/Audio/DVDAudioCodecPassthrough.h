@@ -4,30 +4,24 @@
  *
  *  SPDX-License-Identifier: GPL-2.0-or-later
  *  See LICENSES/README.md for more information.
- *
- *  The "LAV Audio" passthrough A/V sync is derived from LAV Filters by Hendrik
- *  Leppkes (Nevcairiel): https://github.com/Nevcairiel/LAVFilters
- *  It is always on for normal playback; only realtime/PVR streams are excluded.
  */
 
 #pragma once
 
 #include "DVDAudioCodec.h"
 #include "DVDStreamInfo.h"
-#include "FloatingAverage.h"
 #include "cores/AudioEngine/Utils/AEAudioFormat.h"
 #include "cores/AudioEngine/Utils/AEBitstreamPacker.h"
 #include "cores/AudioEngine/Utils/AEStreamInfo.h"
 #include "settings/lib/ISettingCallback.h"
 
 #include <atomic>
-
+#include <deque>
 #include <list>
-#include <memory>
+#include <optional>
 #include <vector>
 
 class CProcessInfo;
-class CPackerMAT;
 
 class CDVDAudioCodecPassthrough : public CDVDAudioCodec, public ISettingCallback
 {
@@ -47,26 +41,9 @@ public:
 
   void OnSettingChanged(const std::shared_ptr<const CSetting>& setting) override;
 
-  //============================================================================
-  // LAV Audio passthrough A/V sync (OFF by default)
-  // Based on LAV Filters by Hendrik Leppkes (Nevcairiel).
-  //============================================================================
-
-  // Enable/disable the LAV Audio internal-clock + jitter sync path.
-  void SetLavStyleSyncEnabled(bool enabled);
-  bool IsLavStyleSyncEnabled() const { return m_lavStyleSyncEnabled; }
-
-  // Reset LAV sync state (for GENERAL_RESYNC without a full codec reset).
-  void ResetLavSyncState();
-
-  // Sync the internal clock to VideoPlayer's coordinated RESYNC timestamp. This
-  // is the authoritative clock value that accounts for both audio and video;
-  // call it from the GENERAL_RESYNC handler AFTER ResetLavSyncState().
-  void SyncToResyncPts(double pts);
-
 private:
-  int GetData(uint8_t** dst);
   void UpdateDialNormSettings();
+  int GetData(uint8_t** dst);
   unsigned int PackTrueHD();
   CDVDStreamInfo m_hints;
   CAEStreamParser m_parser;
@@ -81,13 +58,6 @@ private:
   double m_nextPts = DVD_NOPTS_VALUE;
   std::string m_codecName;
 
-  // TrueHD specifics
-  std::unique_ptr<CPackerMAT> m_packerMAT;
-  std::vector<uint8_t> m_trueHDBuffer;
-  unsigned int m_trueHDoffset = 0;
-  unsigned int m_trueHDframes = 0;
-  bool m_deviceIsRAW{false};
-
   // Dialogue normalisation defeat, cached from the settings callback (settings
   // thread) and applied to the parser on the audio thread.
   std::atomic<bool> m_defeatAC3DialNorm{false};
@@ -96,43 +66,32 @@ private:
   std::atomic<bool> m_defeatDTSDialNorm{false};
   bool m_isEAC3JOC{false};
 
-  //============================================================================
-  // LAV Audio A/V Sync state (only used when m_lavStyleSyncEnabled == true)
-  //============================================================================
-  // Based on LAV Filters by Hendrik Leppkes (Nevcairiel).
-  //
-  // We maintain our own internal clock (m_internalClock) that:
-  //  - syncs to the RESYNC PTS from VideoPlayer (the coordinated A/V clock),
-  //  - outputs PTS from our clock, not the demuxer,
-  //  - continuously corrects any timing jitter/drift against the demuxer PTS
-  //    that exceeds the threshold (not only at seamless branch points).
-  // This isolates us from demuxer PTS chaos, including during seamless branching.
-  //============================================================================
-  bool m_lavStyleSyncEnabled{false};
-
-  // Sentinel for "no valid PTS": we use -1.0 rather than DVD_NOPTS_VALUE, which
-  // when cast to double becomes ~1.8e19 — the exact garbage value the demuxer
-  // can emit during seamless branching.
-  static constexpr double LOCAL_NOPTS = -1.0;
-
-  // TrueHD timestamp caching: cache the PTS of the first frame in a MAT assembly.
-  double m_truehdPtsCache{LOCAL_NOPTS};
-  bool m_truehdPtsCacheValid{false};
-
-  // Jitter tracking using the LAV FloatingAverage (min-abs correction).
-  static constexpr size_t JITTER_WINDOW_SIZE = 256;
-  CFloatingAverage<double, JITTER_WINDOW_SIZE> m_jitterTracker;
-
-  // Jitter correction thresholds (DVD_TIME_BASE units = microseconds). TrueHD/DTS
-  // use a looser threshold for bitstreaming tolerance (whole frames only, no resample).
-  static constexpr double JITTER_THRESHOLD_TRUEHD_DTS = 100000.0; // 100 ms
-  static constexpr double JITTER_THRESHOLD_DEFAULT = 10000.0; // 10 ms
-  double m_jitterThreshold{JITTER_THRESHOLD_DEFAULT};
-
-  // Running output timestamp (like LAV's m_rtStart) and its resync flag.
-  double m_internalClock{LOCAL_NOPTS};
-  bool m_needsResync{true};
-
-  // Rate limiter for the standing-jitter trace (see GetData).
-  unsigned int m_jitterTraceCount{0};
+  // TrueHD specifics
+  struct TrueHDUnit
+  {
+    uint64_t pos;
+    uint64_t index;
+    int mask;
+    bool origin;
+    double pts;
+  };
+  // the units on the length chain of the input that the parser has not passed yet
+  std::deque<TrueHDUnit> m_trueHDUnits;
+  // stream offset of the next unit on the chain, none while the chain is broken
+  std::optional<uint64_t> m_chainNext{0};
+  uint64_t m_chainIndex{0};
+  uint64_t m_streamBytes{0};
+  uint64_t m_parsedBytes{0};
+  // the latest stamp the parser passed, and the substream counts the units dropped since it are
+  // valid for
+  double m_stampPts{DVD_NOPTS_VALUE};
+  uint64_t m_stampIndex{0};
+  int m_stampMask{0};
+  unsigned int m_trueHDSubstreams{0};
+  // the first unit's pts of the buffer being grouped
+  double m_trueHDPts{DVD_NOPTS_VALUE};
+  double m_trueHDBufferPts{DVD_NOPTS_VALUE};
+  std::vector<uint8_t> m_trueHDBuffer;
+  unsigned int m_trueHDoffset = 0;
+  unsigned int m_trueHDframes = 0;
 };

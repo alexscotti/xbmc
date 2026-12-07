@@ -37,6 +37,7 @@
 #include "platform/linux/SysfsPath.h"
 
 #include <unistd.h>
+#include <algorithm>
 #include <queue>
 #include <vector>
 #include <signal.h>
@@ -47,7 +48,9 @@
 #include <sys/utsname.h>
 #include <linux/videodev2.h>
 #include <sys/poll.h>
+#include <sys/eventfd.h>
 #include <chrono>
+#include <condition_variable>
 #include <thread>
 #include <fstream>
 #include <sstream>
@@ -58,6 +61,63 @@ namespace
 {
 
 std::mutex pollSyncMutex;
+
+// interrupts a presenter blocked in PollVsync(); created at the first arm
+int vsyncKick = -1;
+std::atomic<bool> vsyncArmed{false};
+std::atomic<bool> vsyncStop{false};
+std::atomic<bool> vsyncStep{false};
+// poll device swaps in progress; the presenter parks on pollHandover meanwhile
+std::atomic<int> pollChanging{0};
+// under pollSyncMutex: the presenter may pick for the current device until its next wait
+bool vsyncPicking = false;
+// under pollSyncMutex: the device the presenter last polled
+int vsyncPolledDevice = -1;
+std::condition_variable pollHandover;
+
+// the presenter queued a shown frame and no vsync has latched it yet; only the presenter
+// thread reads and writes it
+std::atomic<bool> presentedSinceVsync{false};
+
+// the GUI paces on the vsync thread's steps only after a step that followed a real vsync
+std::mutex paceMutex;
+std::condition_variable paceCond;
+uint64_t paceSteps = 0;
+bool paceArmed = false;
+bool paceStopped = true;
+
+void KickVsyncWait()
+{
+  eventfd_write(vsyncKick, 1);
+}
+
+void DrainVsyncKick()
+{
+  eventfd_t value = 0;
+  eventfd_read(vsyncKick, &value);
+}
+
+// the kernel reports no missing vsync; this is the VideoSyncAML bound for the same flag
+std::chrono::milliseconds VsyncLivenessBound()
+{
+  const float fps = CServiceBroker::GetWinSystem()->GetGfxContext().GetFPS();
+  return std::chrono::milliseconds(static_cast<int>(3000.0f / (fps > 1.0f ? fps : 60.0f)));
+}
+
+void StartPacing()
+{
+  std::lock_guard<std::mutex> lock(paceMutex);
+  paceStopped = false;
+  paceArmed = false;
+}
+
+void StopPacing()
+{
+  std::lock_guard<std::mutex> lock(paceMutex);
+  paceStopped = true;
+  paceArmed = false;
+  paceCond.notify_all();
+}
 
 }
 
@@ -264,6 +324,31 @@ public:
 static const uint64_t UINT64_0 = 0x8000000000000000ULL;
 // stream-mode running floor, in average access units (see m_auBytesAvg)
 static constexpr float FLOOR_ACCESS_UNITS = 16.0f;
+
+namespace
+{
+// the decoder takes 0 as no pts and keeps a 32-bit 90 kHz copy; this base is nine full wraps of
+// that copy, so it lifts negative pts above 0 and leaves the 32-bit value unchanged
+constexpr uint64_t PTS_US64_BASE = 100ULL << 32;
+
+uint64_t PtsToDecoder(double pts)
+{
+  pts += PTS_US64_BASE;
+  return pts >= 1.0 ? static_cast<uint64_t>(pts) : UINT64_0;
+}
+
+// the deinterlacer shows a field once the next frame is queued, so the release of a frame
+// after a field comes early by the gap between the two
+double PresentHold(uint64_t pts, uint64_t previousPts, bool previousDeinterlaced)
+{
+  // a pts counted up from 0 after a missed lookup has no gap to a real one
+  if (!previousDeinterlaced || previousPts < PTS_US64_BASE / 2 || pts < PTS_US64_BASE / 2 ||
+      pts <= previousPts)
+    return 0.0;
+
+  return static_cast<double>(pts - previousPts) * 1000 / DVD_TIME_BASE;
+}
+} // namespace
 
 #define EXTERNAL_PTS    (1)
 #define SYNC_OUTSIDE    (2)
@@ -2762,6 +2847,9 @@ void CAMLCodec::CloseDecoder()
   CLog::Log(LOGDEBUG, "CAMLCodec::CloseDecoder");
 
   SetPollDevice(-1);
+  // the vsync presenter reads no clock sync phase until a picture is queued or released again
+  if (m_hints.pClock)
+    m_hints.pClock->GetVsyncPhase().EndVsyncPhase();
 
   // A shifted frame-packing gap belongs to this title's picture: put the
   // driver's own back now, not at the next title's first SetVideoRect, so a
@@ -2905,6 +2993,8 @@ void CAMLCodec::CloseAmlVideo()
   {
     std::lock_guard<std::mutex> lock(m_amlVideoFileMutex);
     closing.swap(m_amlVideoFile);
+    m_dequeuedFrames.clear();
+    m_lastQueued = {};
   }
   closing.reset();
 
@@ -2951,6 +3041,12 @@ void CAMLCodec::Reset()
 
   // reset the decoder
   m_dll->codec_reset(&am_private->vcodec);
+  {
+    // codec_reset empties the amlvideo queue, so frames dequeued before it are not queued back
+    std::lock_guard<std::mutex> lock(m_amlVideoFileMutex);
+    m_dequeuedFrames.clear();
+    m_lastQueued = {};
+  }
   m_dll->codec_set_video_delay_limited_ms(&am_private->vcodec, 1000);
 
   dumpfile_close(am_private);
@@ -3105,7 +3201,7 @@ bool CAMLCodec::AddData(uint8_t *pData, size_t iSize, double dts, double pts)
     am_private->am_pkt.avpts = UINT64_0;
   else
   {
-    am_private->am_pkt.avpts = pts;
+    am_private->am_pkt.avpts = PtsToDecoder(pts);
     m_state |= STATE_HASPTS;
   }
 
@@ -3114,7 +3210,7 @@ bool CAMLCodec::AddData(uint8_t *pData, size_t iSize, double dts, double pts)
     am_private->am_pkt.avdts = am_private->am_pkt.avpts;
   else
   {
-    am_private->am_pkt.avdts = dts;
+    am_private->am_pkt.avdts = PtsToDecoder(dts);
 
     // For VC1 AML decoder uses PTS only on I-Frames
     if (am_private->am_pkt.avpts == UINT64_0 && (((size_t)am_private->gcodec.param) & KEYFRAME_PTS_ONLY))
@@ -3282,27 +3378,195 @@ int CAMLCodec::PollFrame()
 
 void CAMLCodec::SetPollDevice(int dev)
 {
-  std::lock_guard<std::mutex> lock(pollSyncMutex);
+  const bool handover = vsyncArmed;
+  if (handover)
+  {
+    ++pollChanging;
+    KickVsyncWait();
+  }
+  std::unique_lock<std::mutex> lock(pollSyncMutex);
+  // a presenter step in flight picks and queues for the current device: let it end first
+  pollHandover.wait(lock, [] { return !vsyncPicking; });
   m_pollDevice = dev;
+  if (handover)
+  {
+    --pollChanging;
+    pollHandover.notify_all();
+  }
+}
+
+CAMLCodec::VsyncWake CAMLCodec::PollVsync()
+{
+  const std::chrono::milliseconds bound = VsyncLivenessBound();
+  std::unique_lock<std::mutex> lock(pollSyncMutex);
+  // the caller's previous step has ended
+  if (vsyncPicking)
+  {
+    vsyncPicking = false;
+    pollHandover.notify_all();
+  }
+  pollHandover.wait(lock, [] { return pollChanging == 0 || vsyncStop; });
+  if (vsyncStop)
+    return VsyncWake::STOPPED;
+
+  // the device just went away: report it now, not a bound later
+  if (m_pollDevice < 0 && vsyncPolledDevice >= 0)
+  {
+    vsyncPolledDevice = -1;
+    return VsyncWake::NO_DEVICE;
+  }
+  vsyncPolledDevice = m_pollDevice;
+
+  // poll() skips a negative fd, so without a device only the kick or the bound ends the wait
+  struct pollfd fds[2] = {{m_pollDevice, POLLOUT, 0}, {vsyncKick, POLLIN, 0}};
+  const int ret = poll(fds, 2, static_cast<int>(bound.count()));
+  const bool kicked = (fds[1].revents & POLLIN) != 0;
+  if (kicked)
+    DrainVsyncKick();
+  // a device change waits for this lock: nothing is picked for a device about to go
+  const bool changing = pollChanging > 0;
+
+  // amvideo_poll already cleared the flag, so a vsync reported with a kick is still a vsync
+  if (fds[0].revents & POLLOUT)
+  {
+    g_aml_sync_event.Set();
+    vsyncStep = false;
+    presentedSinceVsync = false;
+    vsyncPicking = !changing;
+    return changing ? VsyncWake::HANDOVER : VsyncWake::VSYNC;
+  }
+  // one read drains every kick, so a step request can arrive with a stop or handover kick
+  if (kicked && vsyncStep.exchange(false) && m_pollDevice >= 0 && !changing)
+  {
+    // a frame already waits for this vsync: a second one would put two frames into one
+    // vsync. The next vsync picks as usual.
+    if (presentedSinceVsync)
+      return VsyncWake::INTERRUPTED;
+
+    vsyncPicking = true;
+    return VsyncWake::STEP;
+  }
+  if (kicked || changing || (ret < 0 && errno == EINTR))
+    return VsyncWake::INTERRUPTED;
+  if (m_pollDevice < 0)
+    return VsyncWake::NO_DEVICE;
+
+  // no vsync for a whole bound: the pending frame is as latched as it will get
+  presentedSinceVsync = false;
+
+  vsyncPicking = true;
+  return VsyncWake::TIMEOUT;
+}
+
+bool CAMLCodec::ConsumeVsyncFlag()
+{
+  std::lock_guard<std::mutex> lock(pollSyncMutex);
+  if (m_pollDevice < 0)
+    return false;
+
+  struct pollfd fd = {m_pollDevice, POLLOUT, 0};
+  if (poll(&fd, 1, 0) <= 0 || !(fd.revents & POLLOUT))
+    return false;
+
+  g_aml_sync_event.Set();
+  return true;
+}
+
+bool CAMLCodec::ArmVsyncWait()
+{
+  if (vsyncKick < 0)
+    vsyncKick = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (vsyncKick < 0)
+    return false;
+
+  DrainVsyncKick();
+  vsyncStep = false;
+  StartPacing();
+  vsyncStop = false;
+  vsyncArmed = true;
+  return true;
+}
+
+void CAMLCodec::RequestVsyncStep()
+{
+  if (!vsyncArmed)
+    return;
+
+  vsyncStep = true;
+  KickVsyncWait();
+}
+
+void CAMLCodec::StopVsyncWait()
+{
+  StopPacing();
+  vsyncArmed = false;
+  vsyncStop = true;
+  KickVsyncWait();
+  // the waiter tests vsyncStop under pollSyncMutex: after this it has either
+  // seen it or is inside poll() with the kick pending
+  {
+    std::lock_guard<std::mutex> lock(pollSyncMutex);
+    vsyncPicking = false;
+  }
+  pollHandover.notify_all();
+}
+
+void CAMLCodec::PublishPresentStep(bool vsync)
+{
+  std::lock_guard<std::mutex> lock(paceMutex);
+  ++paceSteps;
+  if (!paceStopped)
+    paceArmed = vsync;
+  paceCond.notify_all();
+}
+
+void CAMLCodec::NotePresented()
+{
+  presentedSinceVsync = true;
+}
+
+uint64_t CAMLCodec::PresentSteps()
+{
+  std::lock_guard<std::mutex> lock(paceMutex);
+  return paceSteps;
+}
+
+bool CAMLCodec::WaitPresentStep(uint64_t& seen, int fenceFd)
+{
+  if (!vsyncArmed)
+    return true;
+
+  const auto deadline = std::chrono::steady_clock::now() + VsyncLivenessBound();
+  std::unique_lock<std::mutex> lock(paceMutex);
+  if (!paceArmed)
+    return false;
+
+  // start the next frame only once this flip latched
+  if (fenceFd >= 0)
+  {
+    lock.unlock();
+    const auto left =
+        std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+    struct pollfd fd = {fenceFd, POLLIN, 0};
+    poll(&fd, 1, std::max(0, static_cast<int>(left.count())));
+    lock.lock();
+  }
+
+  paceCond.wait_until(lock, deadline, [&seen] { return paceSteps > seen || !paceArmed; });
+  seen = paceSteps;
+  return true;
 }
 
 int CAMLCodec::ReleaseFrame(const uint32_t index, bool drop, uint32_t sessionGen)
 {
-  int ret;
-  v4l2_buffer vbuf = v4l2_buffer();
-  vbuf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-  vbuf.index = index;
+  int ret = 0;
 
-  PosixFilePtr amlVideoFile;
-  {
-    std::lock_guard<std::mutex> lock(m_amlVideoFileMutex);
-    amlVideoFile = m_amlVideoFile;
-  }
+  std::lock_guard<std::mutex> lock(m_amlVideoFileMutex);
 
-  // runs on the render thread; the generation check refuses to QBUF a buffer
-  // decoded in a PREVIOUS session into the new v4l session (a stale on-screen
-  // frame released after a VC_REOPEN - review finding F7)
-  if (!amlVideoFile)
+  // runs on the render thread or the vsync presenter; the generation check refuses
+  // to QBUF a buffer decoded in a PREVIOUS session into the new v4l session (a
+  // stale on-screen frame released after a VC_REOPEN - review finding F7)
+  if (!m_amlVideoFile)
     return 0;
   if (sessionGen != UINT32_MAX && sessionGen != m_sessionGen.load())
   {
@@ -3312,14 +3576,53 @@ int CAMLCodec::ReleaseFrame(const uint32_t index, bool drop, uint32_t sessionGen
     return 0;
   }
 
-  if (drop)
-    vbuf.flags |= V4L2_BUF_FLAG_DONE;
+  auto frame = std::find_if(m_dequeuedFrames.begin(), m_dequeuedFrames.end(),
+                            [index](const DequeuedFrame& f) { return f.index == index; });
+  if (frame == m_dequeuedFrames.end())
+    return 0;
 
-  CLog::Log(LOGDEBUG, LOGVIDEO, "CAMLCodec::ReleaseFrame idx:{:d}, drop:{:d}", index, static_cast<int>(drop));
+  frame->released = true;
+  frame->drop = drop;
 
-  if ((ret = amlVideoFile->IOControl(VIDIOC_QBUF, &vbuf)) < 0)
-    CLog::Log(LOGERROR, "CAMLCodec::ReleaseFrame - VIDIOC_QBUF failed: {}", strerror(errno));
+  // amlvideo takes a queued index as the return of every frame dequeued before it
+  while (!m_dequeuedFrames.empty() && m_dequeuedFrames.front().released)
+  {
+    const DequeuedFrame front = m_dequeuedFrames.front();
+    m_dequeuedFrames.pop_front();
+
+    v4l2_buffer vbuf = v4l2_buffer();
+    vbuf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    vbuf.index = front.index;
+
+    if (front.drop)
+      vbuf.flags |= V4L2_BUF_FLAG_DONE;
+    else
+    {
+      // the deinterlacer takes no frame queued as done
+      const double hold = PresentHold(front.pts, m_lastQueued.pts, m_lastQueued.deinterlaced);
+      m_lastQueued = front;
+      m_lastQueued.hold = hold;
+    }
+
+    CLog::Log(LOGDEBUG, LOGVIDEO, "CAMLCodec::ReleaseFrame idx:{:d}, drop:{:d}",
+      front.index, static_cast<int>(front.drop));
+
+    if ((ret = m_amlVideoFile->IOControl(VIDIOC_QBUF, &vbuf)) < 0)
+      CLog::Log(LOGERROR, "CAMLCodec::ReleaseFrame - VIDIOC_QBUF failed: {}", strerror(errno));
+  }
   return ret;
+}
+
+double CAMLCodec::GetPresentHold(uint32_t index)
+{
+  std::lock_guard<std::mutex> lock(m_amlVideoFileMutex);
+
+  auto frame = std::find_if(m_dequeuedFrames.begin(), m_dequeuedFrames.end(),
+                            [index](const DequeuedFrame& f) { return f.index == index; });
+  if (frame != m_dequeuedFrames.end())
+    return PresentHold(frame->pts, m_lastQueued.pts, m_lastQueued.deinterlaced);
+
+  return index == m_lastQueued.index ? m_lastQueued.hold : 0.0;
 }
 
 float CAMLCodec::GetBufferLevel(int new_chunk, int &data_len, int &free_len, int &size)
@@ -3370,6 +3673,15 @@ int CAMLCodec::DequeueBuffer()
   			static_cast<double>(m_cur_pts) /  DVD_TIME_BASE, vbuf.index);
 
     m_bufferIndex = vbuf.index;
+    // a kernel that does not report the field leaves V4L2_FIELD_ANY
+    m_progressive = vbuf.field == V4L2_FIELD_NONE;
+
+    // the deinterlacer passes fields through in a trick mode
+    const bool deinterlaced = (vbuf.field == V4L2_FIELD_TOP || vbuf.field == V4L2_FIELD_BOTTOM) &&
+                              (m_speed == DVD_PLAYSPEED_NORMAL || m_speed == DVD_PLAYSPEED_PAUSE);
+
+    std::lock_guard<std::mutex> lock(m_amlVideoFileMutex);
+    m_dequeuedFrames.push_back({vbuf.index, m_cur_pts, deinterlaced});
   }
   else if (ret != EAGAIN)
   {
@@ -3740,7 +4052,6 @@ CDVDVideoCodec::VCReturn CAMLCodec::GetPicture(VideoPicture *pVideoPicture)
 
   if ((level_gate_open || starve_probe) && (ret = DequeueBuffer()) == 0)
   {
-    m_lastPictureStarved = starve_probe;
     if (starve_probe && !m_starve_bypass)
     {
       m_starve_bypass = true;
@@ -3786,6 +4097,9 @@ CDVDVideoCodec::VCReturn CAMLCodec::GetPicture(VideoPicture *pVideoPicture)
 
     pVideoPicture->dts = DVD_NOPTS_VALUE;
     pVideoPicture->pts = static_cast<double>(m_cur_pts);
+    // a pts the decoder counted up from 0 for a missed lookup sits far below the base
+    if (m_cur_pts >= PTS_US64_BASE / 2)
+      pVideoPicture->pts -= PTS_US64_BASE;
 
     CLog::Log(LOGDEBUG, LOGVIDEO, "CAMLCodec::GetPicture: index: {:d}, pts: {:.3f}, dur:{:.3f}ms elf:{:d}ms",
       m_bufferIndex, pVideoPicture->pts / DVD_TIME_BASE, pVideoPicture->iDuration / 1000, elapsed_since_last_frame.count());

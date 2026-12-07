@@ -52,6 +52,7 @@ public:
 
   bool SupportsStereo(const RenderStereoMode mode) const override;
   void PresentRender(bool rendered, bool videoLayer) override;
+  float GetDisplayLatency() override;
 
   // GUI compositing for HDR/DV: render the GUI into an sRGB FBO and transform
   // it to BT.2020 PQ once, post-blend, instead of per-primitive in the GUI
@@ -85,6 +86,7 @@ protected:
 private:
   std::unique_ptr<CEGLContextUtils> m_pGLContext;
   StreamHdrType m_hdrType = StreamHdrType::HDR_TYPE_NONE;
+  uint64_t m_presentStepSeen{0};
 
   // GUI HDR/DV compositing state (see the SetGuiCompositing group above).
   bool m_guiCompositing{false};

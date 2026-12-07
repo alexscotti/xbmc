@@ -16,6 +16,7 @@
 #include "threads/SystemClock.h"
 #include "threads/Thread.h"
 
+#include <atomic>
 #include <list>
 #include <memory>
 #include <queue>
@@ -187,15 +188,20 @@ class CEngineStats
 {
 public:
   void Reset(unsigned int sampleRate, bool pcm);
-  //! pauseMs: a passthrough pause burst's length (0 for a data packet)
   void UpdateSinkDelay(const AEDelayStatus& status, int samples, int pauseMs = 0);
   void AddSamples(int samples, const std::list<CActiveAEStream*>& streams, int pauseMs = 0);
   void GetDelay(AEDelayStatus& status);
+  unsigned int GetSinkReports();
   void AddStream(unsigned int streamid);
   void RemoveStream(unsigned int streamid);
   void UpdateStream(CActiveAEStream *stream);
+  void PauseStream(CActiveAEStream* stream);
+  bool TakeSyncPaused(CActiveAEStream* stream);
   void GetDelay(AEDelayStatus& status, CActiveAEStream *stream);
+  // also marks the reported sync error as read by the player
   void GetSyncInfo(CAESyncInfo& info, CActiveAEStream *stream);
+  // whether the player applied every handed over error it read and can read no other
+  bool IsSyncErrorApplied(CActiveAEStream* stream);
   float GetCacheTime(CActiveAEStream *stream);
   float GetCacheTotal();
   float GetMaxDelay() const;
@@ -210,12 +216,11 @@ public:
 protected:
   float m_sinkCacheTotal;
   float m_sinkLatency;
-  double RawPacketTime(int pauseMs) const;
-  double BufferedTime() const;
   int m_bufferedSamples;
-  double m_bufferedRawTime = 0.0; // passthrough: queued playing time, seconds
+  int m_bufferedPauseMs{0};
   unsigned int m_sinkSampleRate;
   AEDelayStatus m_sinkDelay;
+  std::atomic<unsigned int> m_sinkReports{0};
   bool m_suspended;
   AEAudioFormat m_sinkFormat;
   bool m_pcmOutput;
@@ -227,8 +232,16 @@ protected:
     double m_bufferedTime;
     double m_resampleRatio;
     double m_syncError;
-    unsigned int m_errorTime;
+    unsigned int m_errorTime{0};
+    // the error time the player last read
+    unsigned int m_errorTimeTaken{0};
+    // the player's last read took a handed over error, which it applies before it reads again
+    bool m_handoverRead{false};
     CAESyncInfo::AESyncState m_syncState;
+    bool m_syncErrorHandedOver{false};
+    bool m_exactHandover{false};
+    // paused by the player since the engine last restarted the stream's sync
+    bool m_syncPaused{false};
   };
   std::vector<StreamStats> m_streamStats;
 };
@@ -333,7 +346,7 @@ protected:
   CActiveAEStream* CreateStream(MsgStreamNew *streamMsg);
   void DiscardStream(CActiveAEStream *stream);
   void SFlushStream(CActiveAEStream *stream);
-  void FlushEngine();
+  void FlushEngine(bool discardOutput = false);
   void ClearDiscardedBuffers();
   void SStopSound(CActiveAESound *sound);
   void DiscardSound(CActiveAESound *sound);
@@ -342,7 +355,16 @@ protected:
 
   bool RunStages();
   bool HasWork();
-  CSampleBuffer* SyncStream(CActiveAEStream *stream);
+  CSampleBuffer* SyncStream(CActiveAEStream* stream);
+  // rounds a pause of `frame` ms to whole ms and carries the remainder into the next one
+  int TakeFramePause(CActiveAEStream* stream, double frame);
+  // silences `buf` in place, in passthrough as a pause of one input frame
+  void MuteSamples(CActiveAEStream* stream, CSampleBuffer* buf);
+  // makes `buf` a pause of about `ms`, returns the ms it holds
+  double FillSyncPad(CActiveAEStream* stream, CSampleBuffer* buf, double ms);
+  // takes about `ms` from the front of `buf`, whole frames in passthrough and transcode, returns
+  // the ms taken
+  double SkipSyncSamples(CActiveAEStream* stream, CSampleBuffer* buf, double ms);
 
   void ResampleSounds();
   bool ResampleSound(CActiveAESound *sound);
@@ -366,6 +388,7 @@ protected:
   bool m_extDeferData;
   std::queue<time_t> m_extLastDeviceChange;
   bool m_extSuspended = false;
+  bool m_displayLost{false};
   bool m_isWinSysReg = false;
 
   enum

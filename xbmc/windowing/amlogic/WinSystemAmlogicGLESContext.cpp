@@ -8,6 +8,8 @@
 
 #include "VideoSyncAML.h"
 #include "WinSystemAmlogicGLESContext.h"
+#include "cores/DataCacheCore.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/AMLCodec.h"
 #include "platform/linux/SysfsPath.h"
 #include "ServiceBroker.h"
 #include "guilib/GUIComponent.h"
@@ -26,6 +28,13 @@
 using namespace KODI;
 using namespace KODI::WINDOWING::AML;
 using namespace std::chrono_literals;
+
+namespace
+{
+// a frame is picked while the previous flip is pending, and a flip goes live at the vsync after
+// its commit
+constexpr float PRESENT_DEPTH_REFRESHES = 2.0f;
+} // namespace
 
 CWinSystemAmlogicGLESContext::CWinSystemAmlogicGLESContext()
 : m_pGLContext(new CEGLContextUtils(EGL_PLATFORM_GBM_MESA, "EGL_EXT_platform_base"))
@@ -402,6 +411,8 @@ void CWinSystemAmlogicGLESContext::PresentRender(bool rendered, bool videoLayer)
 
     if (m_amlGBMUtils && m_amlGBMUtils->LockFrontBuffer(m_amlDisplay->aml_get_Device_handle()))
     {
+      // this flip latches no earlier than the vsync after the last step: pace on the next one
+      m_presentStepSeen = CAMLCodec::PresentSteps();
       m_amlDisplay->FlipPage(m_amlGBMUtils->GetFBId());
       if (m_guiRepaintFrames > 0)
         m_guiRepaintFrames--;
@@ -412,6 +423,13 @@ void CWinSystemAmlogicGLESContext::PresentRender(bool rendered, bool videoLayer)
     m_amlDisplay->aml_drmDevice_vsync();
   }
 
+  // video frames reach the plane from the vsync thread, so the loop paces on its steps; while
+  // it has no vsync, a loop that did not flip waits for the vblank as it does without video
+  if (!CAMLCodec::WaitPresentStep(m_presentStepSeen,
+                                  rendered ? m_amlDisplay->GetOutFenceFd() : -1) &&
+      !rendered && videoLayer)
+    m_amlDisplay->aml_drmDevice_vsync();
+
   if (m_delayDispReset && m_dispResetTimer.IsTimePast())
   {
     m_delayDispReset = false;
@@ -419,6 +437,8 @@ void CWinSystemAmlogicGLESContext::PresentRender(bool rendered, bool videoLayer)
     // tell any shared resources
     for (std::vector<IDispResource *>::iterator i = m_resources.begin(); i != m_resources.end(); ++i)
       (*i)->OnResetDisplay();
+    // the player clock runs again: pick now, not a vsync later
+    CAMLCodec::RequestVsyncStep();
   }
 }
 
@@ -471,6 +491,11 @@ void CWinSystemAmlogicGLESContext::ClearOverlayPlane()
 // structurally dual-plane - the OSD/GBM plane is alpha-composited over the
 // separate amvideo hardware plane by the VPP - so the GBM D2P branches are
 // taken unconditionally here.
+float CWinSystemAmlogicGLESContext::GetDisplayLatency()
+{
+  return PRESENT_DEPTH_REFRESHES / m_gfxContext->GetFPS() * 1000.0f;
+}
+
 bool CWinSystemAmlogicGLESContext::SetGuiCompositing(int colorTransfer)
 {
   m_guiCompositing = (colorTransfer != 0);

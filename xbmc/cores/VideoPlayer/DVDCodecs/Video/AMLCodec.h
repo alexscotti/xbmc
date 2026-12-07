@@ -93,7 +93,7 @@ public:
   void          SetVideoRate(int videoRate);
   uint64_t      GetOMXPts() const { return m_cur_pts; }
   uint32_t      GetBufferIndex() const { return m_bufferIndex; };
-  bool          LastPictureStarved() const { return m_lastPictureStarved; }
+  bool          IsProgressive() const { return m_progressive; }
   float         GetBufferLevel(int new_chunk, int &data_len, int &free_len, int &size);
   static float  OMXPtsToSeconds(int omxpts);
   static int    OMXDurationToNs(int duration);
@@ -105,9 +105,45 @@ public:
   // previous session's index into the new v4l session (VC_REOPEN made
   // mid-stream close/open a recurring runtime path - review finding F7)
   uint32_t      GetSessionGeneration() const { return m_sessionGen.load(); }
+  bool          IsOpen() const { return m_opened; }
+  bool          IsRealtimeStream() const { return m_processInfo.IsRealtimeStream(); }
+  double        GetPresentHold(uint32_t index);
 
   static int    PollFrame();
   static void   SetPollDevice(int device);
+
+  enum class VsyncWake
+  {
+    VSYNC,
+    STEP,
+    TIMEOUT,
+    NO_DEVICE,
+    HANDOVER,
+    INTERRUPTED,
+    STOPPED,
+  };
+  //! Waits for the next amvideo vsync, interruptible by StopVsyncWait(),
+  //! RequestVsyncStep() and a poll device change. Only one thread may wait while armed.
+  //! After VSYNC, STEP or TIMEOUT the caller may pick until its next call, and a device
+  //! change waits for that; a vsync that comes with a device change is HANDOVER, no pick.
+  //! NO_DEVICE comes at once when the device goes, then once per bound without one.
+  static VsyncWake PollVsync();
+  //! Clears a vsync flag latched since the last wait; true if one was set
+  static bool   ConsumeVsyncFlag();
+  static bool   ArmVsyncWait();
+  //! Ends the current or next wait with STEP; dropped without a poll device or in a change
+  static void   RequestVsyncStep();
+  static void   StopVsyncWait();
+  //! Signals the end of a vsync thread step; `vsync` if it followed a real vsync
+  static void   PublishPresentStep(bool vsync);
+  //! Marks that the vsync thread queued a shown frame; PollVsync refuses a STEP until the
+  //! next vsync (or timeout) so one vsync never gets two frames
+  static void   NotePresented();
+  static uint64_t PresentSteps();
+  //! Waits for `fenceFd`, the out-fence of the GUI flip just issued (-1 for none), and for a
+  //! step after `seen`. False while the vsync thread runs without a vsync to pace on (no poll
+  //! device, missed vsyncs): the caller then waits for the vblank itself
+  static bool   WaitPresentStep(uint64_t& seen, int fenceFd);
 
 private:
   void          ShowMainVideo(const bool show);
@@ -123,8 +159,19 @@ private:
   unsigned int  GetDecoderVideoRate();
   std::string   GetHDRStaticMetadata(bool dv_enable);
 
+  struct DequeuedFrame
+  {
+    uint32_t index{0};
+    uint64_t pts{0};
+    bool deinterlaced{false};
+    bool released{false};
+    bool drop{false};
+    // set only in m_lastQueued
+    double hold{0.0};
+  };
+
   DllLibAmCodec   *m_dll;
-  bool             m_opened;
+  std::atomic<bool> m_opened;
   bool             m_drain = false;
   am_private_t    *am_private;
   CDVDStreamInfo   m_hints;
@@ -132,6 +179,7 @@ private:
   uint64_t         m_cur_pts;
   uint64_t         m_last_pts;
   uint32_t         m_bufferIndex;
+  bool             m_progressive{false};
 
   CRect            m_dst_rect;
   CRect            m_display_rect;
@@ -153,6 +201,9 @@ private:
   PosixFilePtr     m_amlVideoFile;
   std::mutex       m_amlVideoFileMutex;
   std::atomic<uint32_t> m_sessionGen{0};
+  std::deque<DequeuedFrame> m_dequeuedFrames;
+  //! Under m_amlVideoFileMutex: the frame queued last without a drop, with the hold it added
+  DequeuedFrame m_lastQueued;
   std::string      m_defaultVfmMap;
 
   static std::atomic_flag  m_pollSync;
@@ -190,7 +241,6 @@ private:
   bool            m_starve_bypass = false;
   // the last picture dequeued came out only because input stopped (starve
   // probe): a still or a segment tail, possibly the only picture there is
-  bool             m_lastPictureStarved = false;
   bool            m_no_data_since_reset = true;
   // Starve-probe clock: wall time since the fill gate was last open or input
   // last arrived. New input also releases the probe latch (m_starve_bypass).

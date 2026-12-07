@@ -9,7 +9,6 @@
 #include "VideoPlayerAudio.h"
 
 #include "DVDCodecs/Audio/DVDAudioCodec.h"
-#include "DVDCodecs/Audio/DVDAudioCodecPassthrough.h"
 #include "DVDCodecs/DVDFactoryCodec.h"
 #include "ServiceBroker.h"
 #include "cores/AudioEngine/Interfaces/AE.h"
@@ -27,32 +26,11 @@
 #include "platform/linux/RBP.h"
 #endif
 
-#include <algorithm>
-#include <cmath>
+#include <sstream>
 #include <iomanip>
 #include <math.h>
-#include <sstream>
 
 using namespace std::chrono_literals;
-
-namespace
-{
-// A valid PTS is >= 0 and within a sane range; rejects DVD_NOPTS_VALUE
-// (~1.8e19 as a double) and other garbage without rejecting real timestamps.
-constexpr double LOCAL_NOPTS = -1.0;
-constexpr double MAX_REASONABLE_PTS = 86400.0 * DVD_TIME_BASE; // 24 hours
-inline bool IsValidPts(double pts)
-{
-  return (pts >= 0.0) && (pts <= MAX_REASONABLE_PTS);
-}
-
-// (Removed: DISCON_VSYNC_ADJUST_TIME_MS, the 20ms passthrough vsync-clock gate.
-// It was ported from the CE21 LAV build where it was OPT-IN behind
-// m_lavFullSyncEnabled, and made unconditional here because LAV is always-on -
-// which is precisely why only CE22 builds showed the DTS sawtooth. A gate
-// narrower than ErrorAdjust's whole-frame correction cannot settle; see the
-// long note at the SYNC_DISCON gate in OutputPacket.)
-} // namespace
 
 class CDVDMsgAudioCodecChange : public CDVDMsg
 {
@@ -77,7 +55,7 @@ CVideoPlayerAudio::CVideoPlayerAudio(CDVDClock* pClock,
     m_audioSink(pClock)
 {
   m_pClock = pClock;
-  m_audioClock = 0;
+  m_audioClock = DVD_NOPTS_VALUE;
   m_speed = DVD_PLAYSPEED_NORMAL;
   m_stalled = true;
   m_paused = false;
@@ -154,16 +132,7 @@ void CVideoPlayerAudio::OpenStream(CDVDStreamInfo& hints, std::unique_ptr<CDVDAu
   if (hints.samplerate != m_streaminfo.samplerate)
     SwitchCodecIfNeeded();
 
-  // LAV Audio: configure the passthrough codec's internal-clock retiming
-  ConfigureLavAudioSync();
-
-  // LAV PCM sync: for non-passthrough (decoded) audio, enable the internal
-  // jitter tracker. Always on except realtime/PVR (passthrough is handled by
-  // ConfigureLavAudioSync above).
-  m_lavStylePcmSyncEnabled =
-      m_pAudioCodec && !m_pAudioCodec->NeedPassthrough() && !m_processInfo.IsRealtimeStream();
-
-  m_audioClock = 0;
+  m_audioClock = DVD_NOPTS_VALUE;
   m_stalled = m_messageQueue.GetPacketCount(CDVDMsg::DEMUXER_PACKET) == 0;
 
   m_prevsynctype = -1;
@@ -180,14 +149,6 @@ void CVideoPlayerAudio::OpenStream(CDVDStreamInfo& hints, std::unique_ptr<CDVDAu
 
   m_messageParent.Put(std::make_shared<CDVDMsg>(CDVDMsg::PLAYER_AVCHANGE));
   m_syncState = IDVDStreamPlayer::SYNC_STARTING;
-
-  // LAV PCM: reset jitter tracking on stream open
-  if (m_lavStylePcmSyncEnabled)
-  {
-    m_pcmJitterTracker.Reset();
-    m_pcmOutputClock = LOCAL_NOPTS;
-    m_pcmResyncTimestamp = true;
-  }
 }
 
 void CVideoPlayerAudio::CloseStream(bool bWaitForBuffers)
@@ -196,10 +157,7 @@ void CVideoPlayerAudio::CloseStream(bool bWaitForBuffers)
 
   // wait until buffers are empty
   if (bWait)
-  {
-    // a display mode change pauses the clock mid-drain; that is not a stall
-    m_messageQueue.WaitUntilEmpty([this] { return m_pClock->IsPaused(); });
-  }
+    m_messageQueue.WaitUntilEmpty();
 
   // send abort message to the audio queue
   m_messageQueue.Abort();
@@ -327,7 +285,9 @@ void CVideoPlayerAudio::Process()
     if (m_syncState == IDVDStreamPlayer::SYNC_STARTING ||              /* when not started */
         m_processInfo.IsTempoAllowed(static_cast<float>(m_speed)/DVD_PLAYSPEED_NORMAL) ||
         m_speed <  DVD_PLAYSPEED_PAUSE  || /* when rewinding */
-        (m_speed >  DVD_PLAYSPEED_NORMAL && m_audioClock < m_pClock->GetClock())) /* when behind clock in ff */
+        (m_speed >  DVD_PLAYSPEED_NORMAL &&
+         (m_audioClock == DVD_NOPTS_VALUE ||
+          m_audioClock < m_pClock->GetClock()))) /* when behind clock in ff */
       priority = 0;
 
     if (m_syncState == IDVDStreamPlayer::SYNC_WAITSYNC)
@@ -391,43 +351,28 @@ void CVideoPlayerAudio::Process()
     }
     else if (pMsg->IsType(CDVDMsg::GENERAL_RESYNC))
     { //player asked us to set internal clock
-      double pts = std::static_pointer_cast<CDVDMsgDouble>(pMsg)->m_value;
+      const SResyncMsg resync{std::static_pointer_cast<CDVDMsgType<SResyncMsg>>(pMsg)->m_value};
+      double pts = resync.clock;
       CLog::Log(LOGDEBUG, LOGAUDIO, "CVideoPlayerAudio - CDVDMsg::GENERAL_RESYNC({:.3f} level: {:d} cache:{:.3f}",
                 pts / DVD_TIME_BASE, m_messageQueue.GetLevel(), m_audioSink.GetDelay() / DVD_TIME_BASE);
 
       double delay = m_audioSink.GetDelay();
-      if (pts > m_audioClock - delay + 0.5 * DVD_TIME_BASE)
+      if (m_audioClock != DVD_NOPTS_VALUE && pts > m_audioClock - delay + 0.5 * DVD_TIME_BASE)
       {
         m_audioSink.Flush();
+        if (audioframe.nb_frames > audioframe.framesOut)
+          m_audioClock += audioframe.duration * (audioframe.nb_frames - audioframe.framesOut) /
+                          audioframe.nb_frames;
+        audioframe.nb_frames = 0;
       }
-      m_audioClock = pts + delay;
-
-      // LAV PCM: reset jitter tracking on resync
-      if (m_lavStylePcmSyncEnabled)
-      {
-        m_pcmJitterTracker.Reset();
-        m_pcmOutputClock = LOCAL_NOPTS;
-        m_pcmResyncTimestamp = true;
-      }
-
-      // LAV Audio: rebase the passthrough codec's internal clock to the
-      // coordinated A/V clock (pts + delay). ResetLavSyncState() must run first
-      // to clear the jitter tracker before adopting the new baseline.
-      if (m_pAudioCodec && m_pAudioCodec->NeedPassthrough())
-      {
-        auto* passthroughCodec = dynamic_cast<CDVDAudioCodecPassthrough*>(m_pAudioCodec.get());
-        if (passthroughCodec && passthroughCodec->IsLavStyleSyncEnabled())
-        {
-          passthroughCodec->ResetLavSyncState();
-          passthroughCodec->SyncToResyncPts(pts + delay);
-        }
-      }
-
+      // a stream that has stamped no frame yet starts where the player places it
+      if (m_audioClock == DVD_NOPTS_VALUE)
+        m_audioClock = pts + delay;
+      m_audioSink.SetSeekStart(resync.seekStart);
       if (m_speed != DVD_PLAYSPEED_PAUSE)
         m_audioSink.Resume();
       m_syncState = IDVDStreamPlayer::SYNC_INSYNC;
       m_syncTimer.Set(3000ms);
-      m_disconSettleTimer.Set(6000ms);
     }
     else if (pMsg->IsType(CDVDMsg::GENERAL_RESET))
     {
@@ -435,17 +380,9 @@ void CVideoPlayerAudio::Process()
         m_pAudioCodec->Reset();
       m_audioSink.Flush();
       m_stalled = true;
-      m_audioClock = 0;
+      m_audioClock = DVD_NOPTS_VALUE;
       audioframe.nb_frames = 0;
       m_syncState = IDVDStreamPlayer::SYNC_STARTING;
-
-      // LAV PCM: reset jitter tracking on reset
-      if (m_lavStylePcmSyncEnabled)
-      {
-        m_pcmJitterTracker.Reset();
-        m_pcmOutputClock = LOCAL_NOPTS;
-        m_pcmResyncTimestamp = true;
-      }
     }
     else if (pMsg->IsType(CDVDMsg::GENERAL_FLUSH))
     {
@@ -455,16 +392,8 @@ void CVideoPlayerAudio::Process()
       // a Create() the flush cut short may wait again for the new position
       m_sinkCreateFailed = false;
       m_stalled = true;
-      m_audioClock = 0;
+      m_audioClock = DVD_NOPTS_VALUE;
       audioframe.nb_frames = 0;
-
-      // LAV PCM: reset jitter tracking on flush
-      if (m_lavStylePcmSyncEnabled)
-      {
-        m_pcmJitterTracker.Reset();
-        m_pcmOutputClock = LOCAL_NOPTS;
-        m_pcmResyncTimestamp = true;
-      }
 
       if (sync)
       {
@@ -492,24 +421,6 @@ void CVideoPlayerAudio::Process()
           {
             m_audioSink.Resume();
             m_stalled = false;
-
-            // Resuming re-runs the ENTIRE AE start-sync: CActiveAE's
-            // RESUMESTREAM sets the stream back to SYNC_START, and if the pause
-            // outlived the sink keep-alive the sink is torn down and reopened
-            // too, so alignment happens against a freshly emptied buffer. That
-            // is the same transient the settle window exists for - but this
-            // path never re-armed it, unlike SYNC_INSYNC (above) and the sink
-            // rebuild in ProcessDecoderOutput.
-            //
-            // Measured on am9pro 2026-08-09 (DTS-HD MA, 3 pause/resume cycles,
-            // 200s each): the landing moved -49.0, -14.5 and -12.9 ms - random
-            // magnitude but ALWAYS the same direction, so repeated pause/resume
-            // walks A/V one way until it reaches the 50ms gate and buys a
-            // visible whole-frame correction. `settle:past` throughout all
-            // three, i.e. the gate was live across every transient.
-            m_disconSettleTimer.Set(6000ms);
-            CLog::Log(LOGDEBUG, LOGAUDIO,
-                      "CVideoPlayerAudio - resume: DISCON settle re-armed");
           }
         }
       }
@@ -551,6 +462,7 @@ void CVideoPlayerAudio::Process()
           m_audioSink.Flush();
           audioframe.nb_frames = 0;
         }
+        m_audioClock = DVD_NOPTS_VALUE;
         m_syncState = IDVDStreamPlayer::SYNC_STARTING;
         continue;
       }
@@ -579,10 +491,6 @@ void CVideoPlayerAudio::Process()
     else if (pMsg->IsType(CDVDMsg::PLAYER_DISPLAY_RESET))
     {
       m_displayReset = true;
-      // the engine reopened the sink and restarts its start-sync (ActiveAE
-      // suspend exit) - the transient the settle window exists for
-      m_disconSettleTimer.Set(6000ms);
-      CLog::Log(LOGDEBUG, LOGAUDIO, "CVideoPlayerAudio - display reset: DISCON settle re-armed");
     }
   }
 }
@@ -609,75 +517,6 @@ bool CVideoPlayerAudio::ProcessDecoderOutput(DVDAudioFrame &audioframe)
     else
     {
       m_audioClock = audioframe.pts;
-    }
-
-    // LAV PCM jitter tracking (non-passthrough only). Runs after baseline PTS
-    // handling and may adjust audioframe.pts. Derived from LAV Filters.
-    if (m_lavStylePcmSyncEnabled && !audioframe.passthrough && audioframe.hasTimestamp)
-    {
-      double inputPts = audioframe.pts;
-      bool inputPtsValid = IsValidPts(inputPts);
-
-      if (m_pcmResyncTimestamp && inputPtsValid)
-      {
-        m_pcmOutputClock = inputPts;
-        m_pcmResyncTimestamp = false;
-        m_pcmJitterTracker.Reset();
-        m_pcmStepRun = 0;
-      }
-      else if (IsValidPts(m_pcmOutputClock) && inputPtsValid)
-      {
-        // jitter: our running output clock vs the demuxer input PTS
-        double jitter = m_pcmOutputClock - inputPts;
-        m_pcmJitterTracker.Sample(jitter);
-        double absMinJitter = m_pcmJitterTracker.AbsMinimum();
-        double thresholdDvdTime = PCM_JITTER_THRESHOLD * DVD_TIME_BASE / 1000000.0;
-
-        // genuine mid-size pts step (a 100-900ms discontinuity: concatenated
-        // TS, HLS boundary, edit list): every recent sample far beyond the
-        // jitter threshold with ONE sign is a step, not jitter - resync now
-        // instead of chasing it through the 64-frame window and landing it
-        // on the sink as one large late jump (review finding)
-        const bool stepCandidate = std::abs(jitter) > 8.0 * thresholdDvdTime &&
-                                   std::abs(jitter) <= DVD_TIME_BASE;
-        if (stepCandidate && (m_pcmStepRun == 0 || (jitter > 0) == m_pcmStepPositive))
-        {
-          m_pcmStepPositive = jitter > 0;
-          ++m_pcmStepRun;
-        }
-        else
-          m_pcmStepRun = 0;
-
-        if (std::abs(jitter) > DVD_TIME_BASE)
-        {
-          // large jump - resync instead of correcting
-          m_pcmOutputClock = inputPts;
-          m_pcmJitterTracker.Reset();
-          m_pcmStepRun = 0;
-          CLog::Log(LOGDEBUG,
-                    "CVideoPlayerAudio::ProcessDecoderOutput: LAV PCM resync, large jump ({:.2f}s)",
-                    jitter / DVD_TIME_BASE);
-        }
-        else if (m_pcmStepRun >= 8)
-        {
-          m_pcmOutputClock = inputPts;
-          m_pcmJitterTracker.Reset();
-          m_pcmStepRun = 0;
-          CLog::Log(LOGDEBUG,
-                    "CVideoPlayerAudio::ProcessDecoderOutput: LAV PCM resync, sustained pts "
-                    "step ({:.1f}ms)", jitter / DVD_TIME_BASE * 1000.0);
-        }
-        else if (std::abs(absMinJitter) > thresholdDvdTime)
-        {
-          m_pcmOutputClock -= absMinJitter;
-          m_pcmJitterTracker.OffsetValues(-absMinJitter);
-          CLog::Log(LOGDEBUG,
-                    "CVideoPlayerAudio::ProcessDecoderOutput: LAV PCM jitter correction {:.2f}ms",
-                    absMinJitter / DVD_TIME_BASE * 1000.0);
-        }
-
-        audioframe.pts = m_pcmOutputClock;
-      }
     }
 
     if (audioframe.format.m_sampleRate && m_streaminfo.samplerate != (int) audioframe.format.m_sampleRate)
@@ -716,7 +555,6 @@ bool CVideoPlayerAudio::ProcessDecoderOutput(DVDAudioFrame &audioframe)
       if (m_sinkCreateFailed && m_audioSink.IsEngineSuspended())
       {
         audioframe.nb_frames = 0;
-        m_pcmResyncTimestamp = true;
         return false;
       }
 
@@ -736,7 +574,6 @@ bool CVideoPlayerAudio::ProcessDecoderOutput(DVDAudioFrame &audioframe)
           CLog::Log(LOGERROR, "{} - failed to create audio renderer", __FUNCTION__);
         m_sinkCreateFailed = true;
         audioframe.nb_frames = 0;
-        m_pcmResyncTimestamp = true;
         return false;
       }
       if (m_sinkCreateFailed)
@@ -747,14 +584,6 @@ bool CVideoPlayerAudio::ProcessDecoderOutput(DVDAudioFrame &audioframe)
 
       if (m_syncState == IDVDStreamPlayer::SYNC_INSYNC)
         m_audioSink.Resume();
-
-      // a sink rebuild reproduces the start-sync transient (skip/insert +
-      // swinging delay estimate) the settle window exists for - re-arm it,
-      // or a mid-stream format change takes an ErrorAdjust on garbage
-      // immediately (review finding)
-      m_disconSettleTimer.Set(6000ms);
-      CLog::Log(LOGDEBUG, LOGAUDIO,
-                "CVideoPlayerAudio::ProcessDecoderOutput - sink rebuilt, DISCON settle re-armed");
     }
 
     m_audioSink.SetDynamicRangeCompression(
@@ -769,58 +598,18 @@ bool CVideoPlayerAudio::ProcessDecoderOutput(DVDAudioFrame &audioframe)
     audioframe.hasDownmix = true;
   }
 
-  // Hold clock corrections until the post-resync settle window
-  // (m_disconSettleTimer, armed at SYNC_INSYNC) has passed: right after a
-  // stream (re)open the AE start-sync is still skipping/inserting frames and
-  // the sink delay estimate swings tens of ms per second, so an ErrorAdjust
-  // taken now acts on garbage and parks the shared A/V clock a whole video
-  // frame off for the rest of the stream (observed as a per-BD-playitem random
-  // 1-4 frame lipsync offset; with per-playitem display resets the transient
-  // still measured 40-80ms at the 3s mark, hence the longer window).
-  // Periodic sync-error trace. GetSyncError() is the smoothed metric the gate
-  // below actually acts on, but it is otherwise only ever written to the log at
-  // the instant a correction fires - so an error that parks BELOW the gate is
-  // completely invisible, which is precisely the post-sink-reopen landing
-  // defect. Deliberately logged OUTSIDE the settle-timer gate: the settle
-  // window is when a landing is decided, so that is the interesting part.
-  // Rate-limited to ~1/s; OutputPacket runs ~50/s.
-  if (m_synctype == SYNC_DISCON && m_syncErrorLogTimer.IsTimePast())
-  {
-    m_syncErrorLogTimer.Set(1000ms);
-    CLog::Log(LOGDEBUG, LOGAUDIO,
-              "CVideoPlayerAudio:: syncerror:{:.1f}ms settle:{} level:{:d}",
-              m_audioSink.GetSyncError() / 1000.0,
-              m_disconSettleTimer.IsTimePast() ? "past" : "armed", GetLevel());
-  }
-
-  if (m_synctype == SYNC_DISCON && m_disconSettleTimer.IsTimePast())
+  if (m_synctype == SYNC_DISCON)
   {
     double syncerror = m_audioSink.GetSyncError();
+    // an error the engine left to the clock is applied at any size, and passthrough takes no other
+    bool exactHandover{false};
+    const bool handedOver{m_audioSink.TakeHandedOverSyncError(exactHandover)};
 
-    // The outer gate MUST stay wider than ErrorAdjust's correction step.
-    // On the vsync-clock path ErrorAdjust answers a tripped gate with a WHOLE
-    // video frame (m_frameTime; 41.7ms at 23.976) - see CDVDClock::ErrorAdjust.
-    // So a gate narrower than a frame leaves the residual sitting next to the
-    // OPPOSITE edge and the loop can never settle.
-    //
-    // b10c7e9eb7 tightened this to +20/-27ms and produced exactly that: a
-    // permanent sawtooth on DTS passthrough - error walks to -27ms, takes
-    // -41.7ms to +14.7ms, walks to +20ms, takes +41.7ms back to -21.7ms, for
-    // ~12 corrections/hour, each one a visible frame of A/V desync. Measured
-    // on-box 2026-08-03 over a 50-minute title.
-    //
-    // Upstream and CE21 (avdvplus, pannal) use this plain 50ms gate and do NOT
-    // show the defect: 50 - 41.7 = 8.3ms residual, i.e. it lands near zero and
-    // the next correction is a whole drift-cycle away. DTS is the codec that
-    // exposes it because TrueHD gets sub-frame accuracy from the MAT packer's
-    // sample offset and AC3/E-AC3 errors stay small.
-    //
-    // DO NOT narrow this below m_frameTime again without re-testing a DTS title
-    // end to end. The audio-behind drift that b10c7e9eb7 set out to shorten is
-    // the lesser evil: it is static, whereas the sawtooth is visible motion.
-    if (std::abs(syncerror) > DVD_MSEC_TO_TIME(m_disconAdjustTimeMs))
+    if (handedOver ||
+        (!audioframe.passthrough && std::abs(syncerror) > DVD_MSEC_TO_TIME(m_disconAdjustTimeMs)))
     {
-      double correction = m_pClock->ErrorAdjust(syncerror, "CVideoPlayerAudio::OutputPacket");
+      double correction = m_pClock->ErrorAdjust(syncerror, "CVideoPlayerAudio::OutputPacket",
+                                                handedOver, exactHandover);
       if (correction != 0)
       {
         m_audioSink.SetSyncErrorCorrection(-correction);
@@ -835,15 +624,8 @@ bool CVideoPlayerAudio::ProcessDecoderOutput(DVDAudioFrame &audioframe)
   int framesOutput = m_audioSink.AddPackets(audioframe);
 
   // guess next pts
-  m_audioClock += audioframe.duration * ((double)framesOutput / audioframe.nb_frames);
-
-  // LAV PCM: advance the output clock by the actual duration output
-  if (m_lavStylePcmSyncEnabled && !audioframe.passthrough && IsValidPts(m_pcmOutputClock))
-  {
-    double durationOutput =
-        audioframe.duration * (static_cast<double>(framesOutput) / audioframe.nb_frames);
-    m_pcmOutputClock += durationOutput;
-  }
+  if (m_audioClock != DVD_NOPTS_VALUE)
+    m_audioClock += audioframe.duration * ((double)framesOutput / audioframe.nb_frames);
 
   audioframe.framesOut += framesOutput;
 
@@ -962,46 +744,7 @@ bool CVideoPlayerAudio::SwitchCodecIfNeeded()
 
   m_pAudioCodec = std::move(codec);
 
-  // LAV Audio: configure sync on the freshly created codec (passthrough only)
-  ConfigureLavAudioSync();
-  // ...and the PCM jitter tracker, decided at OpenStream from the codec that
-  // was open then: a stream that opened as passthrough and a display reset
-  // switched to decoded PCM would otherwise play without it. The new codec's
-  // clock starts from the next valid timestamp.
-  m_lavStylePcmSyncEnabled =
-      !m_pAudioCodec->NeedPassthrough() && !m_processInfo.IsRealtimeStream();
-  m_pcmResyncTimestamp = true;
-
   return true;
-}
-
-void CVideoPlayerAudio::ConfigureLavAudioSync()
-{
-  if (!m_pAudioCodec || !m_pAudioCodec->NeedPassthrough())
-    return;
-
-  auto* passthroughCodec = dynamic_cast<CDVDAudioCodecPassthrough*>(m_pAudioCodec.get());
-  if (!passthroughCodec)
-    return;
-
-  // LAV Audio is always on in this build, but its internal-clock model is not
-  // appropriate for realtime/live streams (e.g. live PVR): those keep stock
-  // passthrough behavior. Kodi already steers realtime audio to the resample
-  // path and disables passthrough in SwitchCodecIfNeeded(), so a realtime
-  // passthrough codec should not normally reach here - this check is a guard to
-  // make sure the LAV path is never enabled for a realtime stream regardless.
-  const bool enable = !m_processInfo.IsRealtimeStream();
-  passthroughCodec->SetLavStyleSyncEnabled(enable);
-  if (!enable)
-    return;
-
-  CLog::LogF(LOGDEBUG, "LAV Audio passthrough internal-clock retiming active");
-
-  // If the codec is (re)created while playback is already in sync (e.g. a
-  // display reset that flips passthrough), rebase its internal clock to the
-  // master clock now so it does not latch onto a stale demuxer PTS.
-  if (m_syncState == IDVDStreamPlayer::SYNC_INSYNC && m_pClock)
-    passthroughCodec->SyncToResyncPts(m_pClock->GetClock() + m_audioSink.GetDelay());
 }
 
 std::string CVideoPlayerAudio::GetPlayerInfo()
