@@ -2397,10 +2397,9 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, bool isDualSt
     const unsigned int ll_want =
         ll_player_led ? DOLBY_VISION_LL_YUV422 : DOLBY_VISION_LL_DISABLE;
     AmlDisplay->aml_set_drmProperty("dv_ll_policy", DRM_MODE_OBJECT_CRTC, ll_want);
-    // This decoder open is the ONLY place the LED choice reaches the driver:
-    // CloseDecoder never resets dolby_vision_ll_policy and aml_dv_set_vs10_mode()
-    // never re-asserts it, so between streams it is whatever the last DV open
-    // left. That makes a silently-dropped write indistinguishable from a stale
+    // CloseDecoder never resets dolby_vision_ll_policy, so between streams it is
+    // whatever the last writer left (this open, a disc engage, a live VS10
+    // engage, or aml_dv_apply_led_setting on a mid-film setting change). That makes a silently-dropped write indistinguishable from a stale
     // one in the field, so read the module param back rather than trusting the
     // DRM property round-trip, and say so when they disagree.
     {

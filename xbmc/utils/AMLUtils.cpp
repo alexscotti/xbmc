@@ -1089,6 +1089,48 @@ unsigned int aml_dv_request_native_output()
   return mode;
 }
 
+void aml_dv_apply_led_setting()
+{
+  // The TV-led / player-led setting changed. The link follows it at once: the
+  // wire checks (aml_dv_wire_format_mismatch) read the setting, so the next one
+  // re-trains to 4:4:4 8-bit or 4:2:2 12-bit. The kernel did not: its LL policy,
+  // and under FORCE its output mode, were written at decoder open (or disc
+  // engage) and stayed until the next film, so the sink got standard DV over
+  // the LLDV link or the reverse - a wrong picture in between.
+  //
+  // Bring the kernel to the setting now, with the writes the engage paths make.
+  // dolby_vision_ll_policy on its own is enough under follow-source: the driver
+  // sees it change while DV is on (is_policy_changed), re-runs the control path
+  // and resends the HDMI packet. Under FORCE the forced mode is IPT (player-led)
+  // or IPT_TUNNEL (TV-led), so that is rewritten too; the policy stays as it is.
+  // Only while the core outputs DV: an HDR10/SDR conversion carries no DV
+  // signal, and everything else reads the setting at the next decoder open.
+  std::unique_lock lock(s_dv_disc_mutex);
+  if (!aml_dv_core_outputs_dv() || !aml_display_support_dv())
+    return;
+
+  const bool playerLed = CServiceBroker::GetSettingsComponent()->GetSettings()->
+    GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) == AML_DV_PLAYER_LED;
+  CSysfsPath ll_policy{"/sys/module/aml_media/parameters/dolby_vision_ll_policy"};
+  if (ll_policy.Exists())
+    ll_policy.Set(playerLed ? 1u /* DOLBY_VISION_LL_YUV422 */
+                            : 0u /* DOLBY_VISION_LL_DISABLE */);
+
+  CSysfsPath policy{"/sys/module/aml_media/parameters/dolby_vision_policy"};
+  const bool forced = policy.Exists() &&
+                      policy.Get<unsigned int>().value_or(0) == AMDV_FORCE_OUTPUT_MODE;
+  if (forced)
+  {
+    const unsigned int mode = aml_dv_resolve_tunnel_mode(DOLBY_VISION_OUTPUT_MODE_IPT);
+    CSysfsPath("/sys/class/amdolby_vision/dv_mode", (mode + 1) % 6);
+    aml_dv_set_output_mode(mode);
+  }
+  CLog::Log(LOGINFO, "aml_dv_apply_led_setting: DV output now {} led (ll_policy {}, {} "
+            "mode {})", playerLed ? "player" : "TV",
+            ll_policy.Exists() ? ll_policy.Get<int>().value_or(-1) : -1,
+            forced ? "forced" : "follow-source", aml_dv_dolby_vision_mode());
+}
+
 bool aml_dv_core_leaves_native_wire()
 {
   // Patch 0004's is_amdv_output_dv() still forces the tunnel format while the core

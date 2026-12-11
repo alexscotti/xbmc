@@ -474,7 +474,8 @@ bool CWinSystemAmlogic::InitWindowSystem()
                                    CSettings::SETTING_COREELEC_AMLOGIC_DV_CMV40_APPEND,
                                    CSettings::SETTING_COREELEC_AMLOGIC_DV_CMV40_SMART_THRESHOLD,
                                    CSettings::SETTING_COREELEC_AMLOGIC_DV_CMV40_AUTO_TRIGGER,
-                                   CSettings::SETTING_COREELEC_AMLOGIC_DV_GUI_SINK_PEAK});
+                                   CSettings::SETTING_COREELEC_AMLOGIC_DV_GUI_SINK_PEAK,
+                                   CSettings::SETTING_COREELEC_AMLOGIC_DV_LED});
   }
   aml_dv_apply_graphics_from_sink();
 
@@ -549,6 +550,14 @@ void CWinSystemAmlogic::OnSettingChanged(const std::shared_ptr<const CSetting>& 
   if (settingId == CSettings::SETTING_COREELEC_AMLOGIC_DV_GUI_SINK_PEAK)
   {
     aml_dv_apply_graphics_from_sink();
+    return;
+  }
+
+  // TV-led / player-led: the link follows the setting at once, so the kernel has
+  // to as well, or the sink gets one form of DV over the other's link.
+  if (settingId == CSettings::SETTING_COREELEC_AMLOGIC_DV_LED)
+  {
+    aml_dv_apply_led_setting();
     return;
   }
 
