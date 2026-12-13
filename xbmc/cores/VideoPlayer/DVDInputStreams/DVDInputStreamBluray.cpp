@@ -1818,6 +1818,7 @@ void CDVDInputStreamBluray::PollEvents()
 // Returns true when the boundary event in m_event is glided rather than held.
 bool CDVDInputStreamBluray::ArmSeamlessGlide()
 {
+  m_lastSeamGlided = false;
   // a hold from a bare playitem advance (no intervening playlist/
   // title/seek/angle event - ProcessEvent's voiding switch clears
   // those) is a same-format continuation the player can serve
@@ -1886,6 +1887,7 @@ bool CDVDInputStreamBluray::ArmSeamlessGlide()
               "playitem {} (connection_condition {})",
               m_event.param, next->connection_condition);
     m_pendingSeamlessTransition = true;
+    m_lastSeamGlided = true;
     return true;
   }
   return false;
@@ -3261,6 +3263,7 @@ CDVDInputStream::ENextStream CDVDInputStreamBluray::NextStream()
   // a new transition is under way; the player re-arms the carry only if it
   // takes the SEAMLESS path again
   m_seamlessCarry = false;
+  m_lastSeamGlided = false;
   m_bdjEndNotBefore.reset();
 
   /* process any current event */

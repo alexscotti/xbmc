@@ -347,6 +347,12 @@ public:
    * ~24s segment. Cleared by any playlist-scope event (playlist/title/seek/
    * angle), so playlist changes and seeks still take the full reopen. */
   bool IsSeamlessStreamChange() const { return m_seamlessHold; }
+  /* Whether the most recent clip boundary was GLIDED over a seamless-authored
+   * (connection_condition 5/6) seam. There the outgoing clip's last PES is
+   * complete by contract, so a packet ffmpeg flags corrupt at the splice is a
+   * whole access unit with a continuity-counter break across the join, not a
+   * truncated tail: the demuxer delivers it instead of dropping it. */
+  bool LastSeamGlided() const { return m_lastSeamGlided; }
   /* A playitem advance that is NOT seamless only because the audio differs:
    * the video streams match across the seam (codec, format, rate, aspect,
    * dynamic range), so the player may keep the video decoder and reopen the
@@ -597,6 +603,7 @@ protected:
   bool m_seamlessHold = false;
   bool m_seamVideoContinues = false;
   bool m_seamlessCarry = false;
+  bool m_lastSeamGlided = false;
   // the carry state in force when the current bd_read_ext() call was made (see Read)
   bool m_carryAtRead = false;
   // Bytes of the NEXT playitem that bd_read_ext() returned together with the

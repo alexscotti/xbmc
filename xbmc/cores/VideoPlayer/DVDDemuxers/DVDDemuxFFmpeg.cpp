@@ -1248,6 +1248,23 @@ DemuxPacket* CDVDDemuxFFmpeg::ReadInternal(bool keep)
           m_droppedOutsideProgram = true;
         }
         else if (m_pkt.result >= 0 && (m_pkt.pkt.flags & AV_PKT_FLAG_CORRUPT) &&
+                 m_pInput && m_pInput->IsStreamType(DVDSTREAM_TYPE_BLURAY) &&
+                 std::static_pointer_cast<CDVDInputStreamBluray>(m_pInput)->LastSeamGlided())
+        {
+          // A glided seam is cc 5/6, where the authoring forbids a truncated
+          // tail: the flag is the continuity-counter break across the splice,
+          // and the packet is a whole access unit. Dropping it cost a picture
+          // and the one decoded from it - a 125 ms hitch at every playitem of
+          // Anchorman 2's 47-clip seamless-branching film (00800.mpls; the
+          // dropped packet was a full 198 KB frame, dts 85.266s = the first
+          // missing picture). Deliver it, unflagged.
+          CLog::Log(LOGINFO,
+                    "CDVDDemuxFFmpeg::Read - delivering corrupt-flagged packet at a "
+                    "seamless (cc 5/6) BD seam: stream:{} dts:{} size:{}",
+                    m_pkt.pkt.stream_index, m_pkt.pkt.dts, m_pkt.pkt.size);
+          m_pkt.pkt.flags &= ~AV_PKT_FLAG_CORRUPT;
+        }
+        else if (m_pkt.result >= 0 && (m_pkt.pkt.flags & AV_PKT_FLAG_CORRUPT) &&
             m_pInput && m_pInput->IsStreamType(DVDSTREAM_TYPE_BLURAY))
         {
           CLog::Log(LOGWARNING,
