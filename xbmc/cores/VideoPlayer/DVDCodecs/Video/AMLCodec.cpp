@@ -809,7 +809,9 @@ int write_av_packet(am_private_t *para, am_packet_t *pkt)
             CLog::Log(LOGDEBUG, "[{}]write header failed!", __FUNCTION__);
             return PLAYER_WR_FAILED;
         }
-        if (pkt->data_size && para->vcodec.dec_mode == STREAM_TYPE_STREAM)
+        // once per packet: a retry after EAGAIN must not check its pts in or write its header
+        // again. STREAM mode keeps its own rule (cleared after the first packet with data).
+        if (para->vcodec.dec_mode != STREAM_TYPE_STREAM || pkt->data_size)
           pkt->newflag = 0;
         pkt->pts_checkedin = 1;
     }
@@ -3187,6 +3189,8 @@ bool CAMLCodec::AddData(uint8_t *pData, size_t iSize, double dts, double pts)
   }
 
   am_private->am_pkt.isvalid    = 1;
+  if (am_private->vcodec.dec_mode != STREAM_TYPE_STREAM)
+    am_private->am_pkt.newflag  = 1;
   am_private->am_pkt.avduration = 0;
   am_private->am_pkt.partial_write = 0;
   am_private->am_pkt.accepted_before = 0;
