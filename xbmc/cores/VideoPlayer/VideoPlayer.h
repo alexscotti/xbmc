@@ -513,6 +513,7 @@ protected:
   void HandlePlayerSetSpeed(const std::shared_ptr<CDVDMsgPlayerSetSpeed>& msg,
                             bool resync = true);
   void HandlePlaySpeed();
+  void ReleaseSeekOverlay();
   bool IsInMenuInternal() const;
   void SynchronizeDemuxer();
   void QueueAutoSceneSkip(std::chrono::milliseconds seekTime);
@@ -749,6 +750,12 @@ protected:
   std::optional<std::chrono::steady_clock::time_point> m_syncStartPtsWait;
   // set by the seek and chapter handlers after their flush, cleared by every flush and open
   bool m_seekStart{false};
+
+  // A chapter seek's offset for the seek overlay, held until its streams resync
+  // (ReleaseSeekOverlay) so the overlay comes up with the chapter's picture;
+  // m_seekOverlayTimer is the fallback if they never do.
+  std::optional<int64_t> m_seekOverlayOffset;
+  XbmcThreads::EndTime<> m_seekOverlayTimer;
 
   std::optional<std::chrono::steady_clock::time_point> m_syncWait;
   bool m_startHeldForLead{false};

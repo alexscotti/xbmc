@@ -2591,6 +2591,10 @@ void CVideoPlayer::Process()
     // handle messages send to this thread, like seek or demuxer reset requests
     HandleMessages();
 
+    // A chapter seek whose streams never resync still shows its overlay.
+    if (m_seekOverlayOffset && m_seekOverlayTimer.IsTimePast())
+      ReleaseSeekOverlay();
+
     if (m_bAbortRequest)
       break;
 
@@ -3604,6 +3608,7 @@ void CVideoPlayer::HandlePlaySpeed()
                                                     SResyncMsg{m_clock.GetClock(), false}),
           1);
       m_seekStart = false;
+      ReleaseSeekOverlay();
     }
     else if (syncVideo)
     {
@@ -3615,6 +3620,7 @@ void CVideoPlayer::HandlePlaySpeed()
       m_VideoPlayerVideo->SendMessage(
           std::make_shared<CDVDMsgDouble>(CDVDMsg::GENERAL_RESYNC, m_clock.GetClock()), 1);
       m_seekStart = false;
+      ReleaseSeekOverlay();
     }
     // ShouldDeferSync gives up for one call only and then re-arms for another
     // 2 s, so on its own it would outlast the no-start-pts window below; that
@@ -3721,6 +3727,7 @@ void CVideoPlayer::HandlePlaySpeed()
                                           CDVDMsg::GENERAL_RESYNC, SResyncMsg{clock, m_seekStart}),
                                       1);
       m_seekStart = false;
+      ReleaseSeekOverlay();
       m_VideoPlayerVideo->SendMessage(
           std::make_shared<CDVDMsgDouble>(CDVDMsg::GENERAL_RESYNC, clock), 1);
       SetCaching(CACHESTATE_DONE);
@@ -4737,7 +4744,6 @@ void CVideoPlayer::HandleMessages()
              m_messenger.GetPacketCount(CDVDMsg::PLAYER_SEEK) == 0 &&
              m_messenger.GetPacketCount(CDVDMsg::PLAYER_SEEK_CHAPTER) == 0)
     {
-      m_processInfo->SeekFinished(0);
       SetCaching(CACHESTATE_FLUSH);
 
       // A chapter skip ends fast-forward and rewind: the chapter plays at normal
@@ -4776,7 +4782,12 @@ void CVideoPlayer::HandleMessages()
           offset = targetTime - beforeSeek;
         }
         m_callback.OnPlayBackSeekChapter(newChapter);
-        m_processInfo->SeekFinished(offset);
+        // The seek overlay (the skin's Player.HasPerformedSeek) comes up when the
+        // chapter's first picture does, not before: it used to be raised when the
+        // key arrived, so the timeline was drawn over the old picture and the
+        // skip looked slow. Sync() releases it (ReleaseSeekOverlay).
+        m_seekOverlayOffset = offset;
+        m_seekOverlayTimer.Set(3000ms);
         seekDone = true;
       };
 
@@ -5171,6 +5182,14 @@ void CVideoPlayer::HandleMessages()
   }
 }
 
+void CVideoPlayer::ReleaseSeekOverlay()
+{
+  if (!m_seekOverlayOffset)
+    return;
+  m_processInfo->SeekFinished(*m_seekOverlayOffset);
+  m_seekOverlayOffset.reset();
+}
+
 void CVideoPlayer::HandlePlayerSetSpeed(const std::shared_ptr<CDVDMsgPlayerSetSpeed>& msg,
                                         bool resync)
 {
@@ -5194,7 +5213,8 @@ void CVideoPlayer::HandlePlayerSetSpeed(const std::shared_ptr<CDVDMsgPlayerSetSp
   if (speed != DVD_PLAYSPEED_PAUSE && m_playSpeed != DVD_PLAYSPEED_PAUSE && speed != m_playSpeed)
   {
     m_callback.OnPlayBackSpeedChanged(speed / DVD_PLAYSPEED_NORMAL);
-    m_processInfo->SeekFinished(0);
+    if (resync) // else the caller's chapter seek shows the overlay when it plays
+      m_processInfo->SeekFinished(0);
   }
 
   if (m_pInputStream->IsStreamType(DVDSTREAM_TYPE_PVRMANAGER) && speed != m_playSpeed)
@@ -7210,22 +7230,26 @@ bool CVideoPlayer::OnAction(const CAction &action)
       case ACTION_NEXT_ITEM:
         THREAD_ACTION(action);
         CLog::Log(LOGDEBUG, " - pushed next in menu, stream will decide");
+        // The chapter seek shows the seek overlay itself, once the chapter plays.
         if (pMenus->CanSeek() && GetChapterCount() > 0 && GetChapter() < GetChapterCount())
           m_messenger.Put(std::make_shared<CDVDMsgPlayerSeekChapter>(GetChapter() + 1));
         else
+        {
           pMenus->OnNext();
-
-        m_processInfo->SeekFinished(0);
+          m_processInfo->SeekFinished(0);
+        }
         return true;
       case ACTION_PREV_ITEM:
         THREAD_ACTION(action);
         CLog::Log(LOGDEBUG, " - pushed prev in menu, stream will decide");
+        // The chapter seek shows the seek overlay itself, once the chapter plays.
         if (pMenus->CanSeek() && GetChapterCount() > 0 && GetChapter() > 0)
           m_messenger.Put(std::make_shared<CDVDMsgPlayerSeekChapter>(GetPreviousChapter()));
         else
+        {
           pMenus->OnPrevious();
-
-        m_processInfo->SeekFinished(0);
+          m_processInfo->SeekFinished(0);
+        }
         return true;
       case ACTION_PREVIOUS_MENU:
       case ACTION_NAV_BACK:
@@ -7338,8 +7362,7 @@ bool CVideoPlayer::OnAction(const CAction &action)
       if (GetChapter() > 0 && GetChapter() < GetChapterCount())
       {
         m_messenger.Put(std::make_shared<CDVDMsgPlayerSeekChapter>(GetChapter() + 1));
-        m_processInfo->SeekFinished(0);
-        return true;
+        return true; // the chapter seek shows the seek overlay, once the chapter plays
       }
       else if (SeekScene(Direction::FORWARD))
         return true;
@@ -7349,8 +7372,7 @@ bool CVideoPlayer::OnAction(const CAction &action)
       if (GetChapter() > 0)
       {
         m_messenger.Put(std::make_shared<CDVDMsgPlayerSeekChapter>(GetPreviousChapter()));
-        m_processInfo->SeekFinished(0);
-        return true;
+        return true; // the chapter seek shows the seek overlay, once the chapter plays
       }
       else if (SeekScene(Direction::BACKWARD))
         return true;
