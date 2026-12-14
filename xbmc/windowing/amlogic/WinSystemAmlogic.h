@@ -88,6 +88,10 @@ protected:
   bool m_force_mode_switch;
   bool m_hotplug_mode_switch{false};
   bool m_presentationReady{false};
+  // The mode DV Auto last resolved to for the display (1 player-led, 0 TV-led,
+  // -1 not yet / the setting just changed): RefreshDisplayCapabilities re-applies
+  // the kernel's DV mode only when this moves.
+  int m_dvAutoPlayerLed{-1};
   bool m_nativeGUI;
   std::unique_ptr<CSymphonyLayer> m_symphonyLayer;
   static std::unique_ptr<CAMLDisplay> m_amlDisplay;

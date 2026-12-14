@@ -2393,8 +2393,7 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, bool isDualSt
 
     // use player led mode when enabled
     const bool ll_player_led =
-        (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
-             CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) == AML_DV_PLAYER_LED ||
+        (aml_dv_player_led() ||
          !display_support_dv);
     const unsigned int ll_want =
         ll_player_led ? DOLBY_VISION_LL_YUV422 : DOLBY_VISION_LL_DISABLE;
@@ -2427,7 +2426,7 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, bool isDualSt
             GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_VS10_HDR10_OSD_BRIGHTNESS));
         dv_output_mode = vs10_mode;
       }
-      else if (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) == AML_DV_PLAYER_LED)
+      else if (aml_dv_player_led())
       {
         AmlDisplay->aml_set_drmProperty("dv_mode", DRM_MODE_OBJECT_CRTC, AMDV_OUTPUT_MODE_IPT);
         dv_output_mode = DOLBY_VISION_OUTPUT_MODE_IPT;

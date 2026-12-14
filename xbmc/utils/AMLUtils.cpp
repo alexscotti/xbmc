@@ -325,8 +325,7 @@ bool aml_dv_lldv_output_active()
   // = LL_YUV422, see CAMLCodec::OpenDecoder). It only actually reaches the wire as
   // DV when VS10 is leaving the output as Dolby Vision - a VS10 conversion to
   // HDR10/SDR carries no DV signal at all, so none of the LLDV constraints apply.
-  const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
-  if (settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) != AML_DV_PLAYER_LED)
+  if (!aml_dv_player_led())
     return false;
   const unsigned int mode = aml_dv_get_vs10_pending();
   return mode != DOLBY_VISION_OUTPUT_MODE_HDR10 &&
@@ -339,8 +338,7 @@ bool aml_dv_tvled_output_active()
   // Mirror of aml_dv_lldv_output_active for the other LED mode. Same VS10
   // caveat: a conversion to HDR10/SDR carries no DV signal, so the sink never
   // sees the RPU and nothing that rewrites it can reach the display.
-  const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
-  if (settings->GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) != AML_DV_TV_LED)
+  if (aml_dv_player_led())
     return false;
   const unsigned int mode = aml_dv_get_vs10_pending();
   return mode != DOLBY_VISION_OUTPUT_MODE_HDR10 &&
@@ -406,6 +404,25 @@ bool aml_display_support_dv()
   if (!winSystem || !winSystem->GetAmlDisplay())
     return false;
   return winSystem->GetAmlDisplay()->aml_display_support_dv();
+}
+
+bool aml_dv_player_led()
+{
+  // Every consumer of the TV-led / player-led setting asks here, so Auto is
+  // resolved in one place. Auto never rewrites the setting: it follows the
+  // display connected now (CAMLDisplay's caps, refreshed on every display event
+  // and kept across a disconnect), TV-led when the display offers it, else
+  // player-led when it offers that, else TV-led (what a sink with neither got
+  // before Auto existed).
+  const int led = CServiceBroker::GetSettingsComponent()->GetSettings()->
+    GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED);
+  if (led != AML_DV_AUTO)
+    return led == AML_DV_PLAYER_LED;
+  auto* winSystem = static_cast<CWinSystemAmlogic*>(CServiceBroker::GetWinSystem());
+  if (!winSystem || !winSystem->GetAmlDisplay())
+    return false;
+  const CHDRCapabilities caps = winSystem->GetAmlDisplay()->GetHDRCaps();
+  return !caps.SupportsDVTVLED() && caps.SupportsDVPlayerLED();
 }
 
 bool aml_display_support_3d()
@@ -695,8 +712,7 @@ void aml_apply_scaling_filter(int filter)
 
 bool aml_dv_wire_format_is_lldv()
 {
-  return CServiceBroker::GetSettingsComponent()->GetSettings()->
-    GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) == AML_DV_PLAYER_LED;
+  return aml_dv_player_led();
 }
 
 bool aml_dv_wire_format_mismatch()
@@ -710,8 +726,7 @@ bool aml_dv_wire_format_mismatch()
     return false;
 
   const std::string cfg = config.Get<std::string>().value();
-  const bool player_led = (CServiceBroker::GetSettingsComponent()->GetSettings()->
-    GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) == AML_DV_PLAYER_LED);
+  const bool player_led = aml_dv_player_led();
 
   // One-line digest of what the link is actually carrying. The node opens
   // "Colour depth: N-bit\nColourspace: X\nColour range: ...", and a wire that
@@ -822,8 +837,7 @@ static void aml_dv_engage_disc_session_now()
   // (same values; the codec's later writes are idempotent).
   CSysfsPath("/sys/module/aml_media/parameters/dolby_vision_enable", 'Y');
   aml_dv_apply_vsvdb();
-  const bool playerLed = CServiceBroker::GetSettingsComponent()->GetSettings()->
-    GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) == AML_DV_PLAYER_LED;
+  const bool playerLed = aml_dv_player_led();
   CSysfsPath ll_policy{"/sys/module/aml_media/parameters/dolby_vision_ll_policy"};
   if (ll_policy.Exists())
     ll_policy.Set(playerLed ? 1u /* DOLBY_VISION_LL_YUV422 */
@@ -1077,8 +1091,7 @@ unsigned int aml_dv_request_native_output()
   // session state: under FORCE the kernel re-runs its policy on the dv_mode
   // write (amdv_policy_process), which now finds a DV sink.
   CSysfsPath("/sys/module/aml_media/parameters/dolby_vision_enable", 'Y');
-  const bool playerLed = CServiceBroker::GetSettingsComponent()->GetSettings()->
-    GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) == AML_DV_PLAYER_LED;
+  const bool playerLed = aml_dv_player_led();
   CSysfsPath ll_policy{"/sys/module/aml_media/parameters/dolby_vision_ll_policy"};
   if (ll_policy.Exists())
     ll_policy.Set(playerLed ? 1u /* DOLBY_VISION_LL_YUV422 */
@@ -1109,8 +1122,7 @@ void aml_dv_apply_led_setting()
   if (!aml_dv_core_outputs_dv() || !aml_display_support_dv())
     return;
 
-  const bool playerLed = CServiceBroker::GetSettingsComponent()->GetSettings()->
-    GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) == AML_DV_PLAYER_LED;
+  const bool playerLed = aml_dv_player_led();
   CSysfsPath ll_policy{"/sys/module/aml_media/parameters/dolby_vision_ll_policy"};
   if (ll_policy.Exists())
     ll_policy.Set(playerLed ? 1u /* DOLBY_VISION_LL_YUV422 */
@@ -1152,8 +1164,7 @@ unsigned int aml_dv_resolve_tunnel_mode(unsigned int mode)
   // screen. Mirror the stock SDR2DV/HDR2DV fallback: player-led -> IPT,
   // TV-led -> IPT_TUNNEL.
   if (mode == DOLBY_VISION_OUTPUT_MODE_IPT &&
-      CServiceBroker::GetSettingsComponent()->GetSettings()->
-        GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) != AML_DV_PLAYER_LED)
+      !aml_dv_player_led())
     return DOLBY_VISION_OUTPUT_MODE_IPT_TUNNEL;
   return mode;
 }
@@ -1303,8 +1314,7 @@ void aml_dv_set_vs10_mode(unsigned int mode)
   // engage - here or at a decoder open - writes the param again regardless.
   if (mode == DOLBY_VISION_OUTPUT_MODE_IPT || mode == DOLBY_VISION_OUTPUT_MODE_IPT_TUNNEL)
   {
-    const bool playerLed = CServiceBroker::GetSettingsComponent()->GetSettings()->
-      GetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED) == AML_DV_PLAYER_LED;
+    const bool playerLed = aml_dv_player_led();
     CSysfsPath ll_policy{"/sys/module/aml_media/parameters/dolby_vision_ll_policy"};
     if (ll_policy.Exists())
     {

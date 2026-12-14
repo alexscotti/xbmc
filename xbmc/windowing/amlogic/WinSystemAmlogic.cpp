@@ -96,6 +96,11 @@ void CWinSystemAmlogic::SettingOptionsComponentsFiller(const SettingConstPtr& se
     const std::shared_ptr<CSettings> settings = CServiceBroker::GetSettingsComponent()->GetSettings();
     CHDRCapabilities dv_cap = m_amlDisplay->GetHDRCaps();
 
+    // Auto first: TV-led when the display offers it, else player-led, decided
+    // again on every display change (aml_dv_player_led). The default.
+    list.emplace_back(CServiceBroker::GetResourcesComponent().GetLocalizeStrings().Get(60398),
+                      AML_DV_AUTO);
+
     if (dv_cap.SupportsDVTVLED())
       list.emplace_back(CServiceBroker::GetResourcesComponent().GetLocalizeStrings().Get(14426),
                         AML_DV_TV_LED);
@@ -104,7 +109,8 @@ void CWinSystemAmlogic::SettingOptionsComponentsFiller(const SettingConstPtr& se
       list.emplace_back(CServiceBroker::GetResourcesComponent().GetLocalizeStrings().Get(14427),
                         AML_DV_PLAYER_LED);
 
-    // Kept as int: AML_DISPLAY_DV_LED only has the values 0 and 1, so a -1
+    // Auto is never moved: it is a choice on every display. Kept as int:
+    // AML_DISPLAY_DV_LED has no negative value, so a -1
     // sentinel is outside the enum's range and casting to it is undefined. When
     // the sink advertises neither mode there is no valid choice to move to, and
     // the option list above is empty anyway, so leave the value alone.
@@ -557,6 +563,7 @@ void CWinSystemAmlogic::OnSettingChanged(const std::shared_ptr<const CSetting>& 
   // to as well, or the sink gets one form of DV over the other's link.
   if (settingId == CSettings::SETTING_COREELEC_AMLOGIC_DV_LED)
   {
+    m_dvAutoPlayerLed = -1;
     aml_dv_apply_led_setting();
     return;
   }
@@ -793,6 +800,25 @@ void CWinSystemAmlogic::RefreshDisplayCapabilities()
 
     if (new_value != old_value)
       settings->SetInt(CSettings::SETTING_COREELEC_AMLOGIC_DV_LED, new_value);
+
+    // Auto: the setting stays Auto, so no OnSettingChanged follows a display
+    // change. When the mode Auto resolves to moves (a display with TV-led
+    // replaced by one with only player-led, or back), bring the kernel along
+    // the way a setting change does. Only on a move: a hotplug that changes
+    // nothing must not rewrite the DV mode mid-film.
+    if (old_value == AML_DV_AUTO)
+    {
+      const bool player_led = aml_dv_player_led();
+      if (m_dvAutoPlayerLed != (player_led ? 1 : 0))
+      {
+        const bool known = m_dvAutoPlayerLed >= 0;
+        m_dvAutoPlayerLed = player_led ? 1 : 0;
+        CLog::Log(LOGINFO, "CWinSystemAmlogic::RefreshDisplayCapabilities - DV mode Auto: "
+                  "{} led for this display", player_led ? "player" : "TV");
+        if (known)
+          aml_dv_apply_led_setting();
+      }
+    }
   }
 
   if (IsHDRDisplay())

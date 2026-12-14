@@ -4265,7 +4265,7 @@
         </setting>
         <setting id="coreelec.amlogic.dolbyvisionled"  type="integer" label="14424" help="14425">
           <requirement>HAVE_AMCODEC</requirement>
-          <default>0</default>
+          <default>2</default>
           <constraints>
             <options>dv_led_modes</options>
           </constraints>
@@ -4338,8 +4338,9 @@
           <default>true</default>
           <dependencies>
             <dependency type="visible" setting="coreelec.amlogic.disabledolbyvision" operator="is">false</dependency>
-            <!-- TV-led: kernel patch 0017 passes PQ graphics unmapped, so no box-side graphics peak applies -->
-            <dependency type="visible" setting="coreelec.amlogic.dolbyvisionled" operator="is">1</dependency>
+            <!-- TV-led: kernel patch 0017 passes PQ graphics unmapped, so no box-side graphics peak applies.
+                 Shown for Player-Led and for Auto (which may resolve to player-led). -->
+            <dependency type="visible" setting="coreelec.amlogic.dolbyvisionled" operator="!is">0</dependency>
           </dependencies>
           <control type="toggle" />
         </setting>

@@ -25,7 +25,8 @@ enum AML_SUPPORT_H264_4K2K
 enum AML_DISPLAY_DV_LED
 {
   AML_DV_TV_LED = 0,
-  AML_DV_PLAYER_LED
+  AML_DV_PLAYER_LED,
+  AML_DV_AUTO          // TV-led when the display offers it, else player-led
 };
 
 #define HDR10_PLUS_CAP      (int)(1<<0)
@@ -90,6 +91,8 @@ bool aml_dv_tvled_output_active();
 bool aml_dv_source_engages_core();
 bool aml_convert_to_dv_by_vs_engine(StreamHdrType hdrType);
 bool aml_display_support_dv();
+// The DV mode in force: the setting, with Auto resolved against the display.
+bool aml_dv_player_led();
 bool aml_display_support_3d();
 bool aml_display_support_hdr_pq();
 bool aml_display_support_hdr_hlg();
