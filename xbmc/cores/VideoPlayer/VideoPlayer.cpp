@@ -3841,7 +3841,12 @@ void CVideoPlayer::HandlePlaySpeed()
         {
           error  = (m_clock.GetClock() - m_SpeedState.lastseekpts) / 1000;
 
-          if (std::abs(error) > 1000 || (m_VideoPlayerVideo->IsRewindStalled() && std::abs(error) > 100))
+          // Not while a chapter seek waits: a seek queued behind it makes the
+          // chapter seek give way (it runs only with no seek pending), and the
+          // skip pressed during FF/RW would be lost.
+          if ((std::abs(error) > 1000 ||
+               (m_VideoPlayerVideo->IsRewindStalled() && std::abs(error) > 100)) &&
+              m_messenger.GetPacketCount(CDVDMsg::PLAYER_SEEK_CHAPTER) == 0)
           {
             m_SpeedState.lastseekpts = m_clock.GetClock();
             int direction = (m_playSpeed > 0) ? 1 : -1;
@@ -4735,6 +4740,23 @@ void CVideoPlayer::HandleMessages()
       m_processInfo->SeekFinished(0);
       SetCaching(CACHESTATE_FLUSH);
 
+      // A chapter skip ends fast-forward and rewind: the chapter plays at normal
+      // speed, as on a disc player. Before this the speed survived the seek and a
+      // chapter-prev pressed while rewinding rewound on from the chapter's start.
+      // Not through SetSpeed: leaving FF/RW queues a seek back to the trick-play
+      // position, which would cancel this seek (or undo it); the chapter seek
+      // resyncs everything itself. Pause is kept - only a trick play ends here.
+      if (m_playSpeed != DVD_PLAYSPEED_NORMAL && m_playSpeed != DVD_PLAYSPEED_PAUSE &&
+          !m_processInfo->IsTempoAllowed(static_cast<float>(m_playSpeed) / DVD_PLAYSPEED_NORMAL))
+      {
+        CLog::Log(LOGDEBUG, "CVideoPlayer - chapter seek ends trick play (speed {})",
+                  m_playSpeed);
+        m_processInfo->SetNewSpeed(1.0f);
+        HandlePlayerSetSpeed(std::make_shared<CDVDMsgPlayerSetSpeed>(
+                                 CDVDMsgPlayerSetSpeed::SpeedParams{DVD_PLAYSPEED_NORMAL, false}),
+                             false);
+      }
+
       CDVDMsgPlayerSeekChapter& msg(*std::static_pointer_cast<CDVDMsgPlayerSeekChapter>(pMsg));
       double start = DVD_NOPTS_VALUE;
       int64_t offset = 0;
@@ -5149,7 +5171,8 @@ void CVideoPlayer::HandleMessages()
   }
 }
 
-void CVideoPlayer::HandlePlayerSetSpeed(const std::shared_ptr<CDVDMsgPlayerSetSpeed>& msg)
+void CVideoPlayer::HandlePlayerSetSpeed(const std::shared_ptr<CDVDMsgPlayerSetSpeed>& msg,
+                                        bool resync)
 {
   const int speed = msg->GetSpeed();
 
@@ -5191,7 +5214,7 @@ void CVideoPlayer::HandlePlayerSetSpeed(const std::shared_ptr<CDVDMsgPlayerSetSp
   // Seek when returning to normal 1.0x or tempo play from FF/RW
   // back from RW: clock is not in sync with current pts
   // back from FF: fill the empty audio queue to avoid no audio
-  if ((speed == DVD_PLAYSPEED_NORMAL || isTempoSpeed) && wasFFRW)
+  if (resync && (speed == DVD_PLAYSPEED_NORMAL || isTempoSpeed) && wasFFRW)
   {
     double iTime = m_VideoPlayerVideo->GetCurrentPts();
     if (iTime == DVD_NOPTS_VALUE)

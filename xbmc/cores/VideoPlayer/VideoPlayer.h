@@ -508,7 +508,10 @@ protected:
   void FlushBuffers(double pts, bool accurate, bool sync);
 
   void HandleMessages();
-  void HandlePlayerSetSpeed(const std::shared_ptr<CDVDMsgPlayerSetSpeed>& msg);
+  // resync false: no seek to the trick-play position when leaving FF/RW, for a
+  // caller that seeks itself (a chapter skip).
+  void HandlePlayerSetSpeed(const std::shared_ptr<CDVDMsgPlayerSetSpeed>& msg,
+                            bool resync = true);
   void HandlePlaySpeed();
   bool IsInMenuInternal() const;
   void SynchronizeDemuxer();
