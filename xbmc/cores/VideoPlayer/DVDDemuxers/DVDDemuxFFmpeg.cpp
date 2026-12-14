@@ -334,6 +334,20 @@ bool CDVDDemuxFFmpeg::Open(const std::shared_ptr<CDVDInputStream>& pInput, bool 
   m_pFormatContext  = avformat_alloc_context();
   m_pFormatContext->interrupt_callback = int_cb;
 
+  // No timestamp wrap guessing on a Blu-ray, as DemuxMVC already does for its
+  // half of a 3D disc. ffmpeg fixes a wrap reference 60 s before the FIRST
+  // packet it demuxes and adds 2^33 to every later timestamp below it, taking
+  // it for a wrap. A title that opens part-way into its film (a BD-J resume)
+  // then has everything before that point shifted by 2^33 once the viewer goes
+  // back into it, and the shift ends where the reference sits: the timeline
+  // drops 95443.7 s there, the player takes it for a clip change, and the
+  // Amlogic decoder is reset at a non-IRAP picture - a 2.2 s freeze at the same
+  // frame every time it is played through. John Wick 3, resumed at clip time
+  // 4771 s, froze at 4711.04 s. A clip's own timestamps do not wrap, and the
+  // joins between clips are libbluray's and CheckContinuity's to handle.
+  if (m_pInput->IsStreamType(DVDSTREAM_TYPE_BLURAY))
+    m_pFormatContext->correct_ts_overflow = 0;
+
   // try to abort after 30 seconds
   m_timeout.Set(30s);
 
