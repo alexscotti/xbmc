@@ -4746,22 +4746,8 @@ void CVideoPlayer::HandleMessages()
     {
       SetCaching(CACHESTATE_FLUSH);
 
-      // A chapter skip ends fast-forward and rewind: the chapter plays at normal
-      // speed, as on a disc player. Before this the speed survived the seek and a
-      // chapter-prev pressed while rewinding rewound on from the chapter's start.
-      // Not through SetSpeed: leaving FF/RW queues a seek back to the trick-play
-      // position, which would cancel this seek (or undo it); the chapter seek
-      // resyncs everything itself. Pause is kept - only a trick play ends here.
-      if (m_playSpeed != DVD_PLAYSPEED_NORMAL && m_playSpeed != DVD_PLAYSPEED_PAUSE &&
-          !m_processInfo->IsTempoAllowed(static_cast<float>(m_playSpeed) / DVD_PLAYSPEED_NORMAL))
-      {
-        CLog::Log(LOGDEBUG, "CVideoPlayer - chapter seek ends trick play (speed {})",
-                  m_playSpeed);
-        m_processInfo->SetNewSpeed(1.0f);
-        HandlePlayerSetSpeed(std::make_shared<CDVDMsgPlayerSetSpeed>(
-                                 CDVDMsgPlayerSetSpeed::SpeedParams{DVD_PLAYSPEED_NORMAL, false}),
-                             false);
-      }
+      // A chapter skip plays the chapter at 1x, whatever the state (see PlayForSkip).
+      PlayForSkip();
 
       CDVDMsgPlayerSeekChapter& msg(*std::static_pointer_cast<CDVDMsgPlayerSeekChapter>(pMsg));
       double start = DVD_NOPTS_VALUE;
@@ -5180,6 +5166,30 @@ void CVideoPlayer::HandleMessages()
     else if (pMsg->IsType(CDVDMsg::PLAYER_SET_UPDATE_STREAM_DETAILS))
       m_updateStreamDetails = true;
   }
+}
+
+void CVideoPlayer::PlayForSkip()
+{
+  // A chapter skip always lands in plain 1x play: fast-forward, rewind, tempo
+  // play and pause all end, as on a disc player. Before this the speed survived
+  // the skip, so chapter-prev pressed while rewinding rewound on from the
+  // chapter's start. Player thread only. Not through SetSpeed: leaving FF/RW
+  // queues a seek back to the trick-play position, which would cancel the
+  // chapter seek (or undo it); the skip itself resyncs everything.
+  const bool tempo = m_processInfo->GetNewTempo() != 1.0f;
+  if (m_playSpeed == DVD_PLAYSPEED_NORMAL && !tempo)
+    return;
+  const bool paused = m_playSpeed == DVD_PLAYSPEED_PAUSE;
+  CLog::Log(LOGDEBUG, "CVideoPlayer - chapter skip plays at 1x (speed {}, tempo {:.2f})",
+            m_playSpeed, m_processInfo->GetNewTempo());
+  m_processInfo->SetNewSpeed(1.0f);
+  m_processInfo->SetNewTempo(1.0f);
+  m_processInfo->SetTempo(1.0f);
+  HandlePlayerSetSpeed(std::make_shared<CDVDMsgPlayerSetSpeed>(
+                           CDVDMsgPlayerSetSpeed::SpeedParams{DVD_PLAYSPEED_NORMAL, false}),
+                       false);
+  if (paused)
+    m_callback.OnPlayBackResumed();
 }
 
 void CVideoPlayer::ReleaseSeekOverlay()
@@ -7235,6 +7245,7 @@ bool CVideoPlayer::OnAction(const CAction &action)
           m_messenger.Put(std::make_shared<CDVDMsgPlayerSeekChapter>(GetChapter() + 1));
         else
         {
+          PlayForSkip();
           pMenus->OnNext();
           m_processInfo->SeekFinished(0);
         }
@@ -7247,6 +7258,7 @@ bool CVideoPlayer::OnAction(const CAction &action)
           m_messenger.Put(std::make_shared<CDVDMsgPlayerSeekChapter>(GetPreviousChapter()));
         else
         {
+          PlayForSkip();
           pMenus->OnPrevious();
           m_processInfo->SeekFinished(0);
         }

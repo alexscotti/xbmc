@@ -514,6 +514,7 @@ protected:
                             bool resync = true);
   void HandlePlaySpeed();
   void ReleaseSeekOverlay();
+  void PlayForSkip();
   bool IsInMenuInternal() const;
   void SynchronizeDemuxer();
   void QueueAutoSceneSkip(std::chrono::milliseconds seekTime);
