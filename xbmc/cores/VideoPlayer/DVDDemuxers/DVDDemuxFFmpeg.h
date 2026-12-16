@@ -211,6 +211,8 @@ protected:
   std::map<int, ProbedStream> m_probedStreams;
 
   bool m_streaminfo;
+  // Opened for CDVDFileInfo (a probe, a thumbnail), not for playback.
+  bool m_fileinfo = false;
   bool m_checkTransportStream;
   int m_displayTime = 0;
   double m_dtsAtDisplayTime;

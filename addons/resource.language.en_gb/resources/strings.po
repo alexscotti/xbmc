@@ -26673,3 +26673,23 @@ msgstr ""
 msgctxt "#60398"
 msgid "Auto"
 msgstr ""
+
+#. Label of the setting choosing the format of a Blu-ray carrying both Dolby Vision and HDR10+
+msgctxt "#60399"
+msgid "Blu-ray with Dolby Vision and HDR10+"
+msgstr ""
+
+#. Help of the setting choosing the format of a Blu-ray carrying both Dolby Vision and HDR10+
+msgctxt "#60400"
+msgid "Some Blu-rays carry a Dolby Vision layer and HDR10+ metadata on the same picture. This chooses which of them plays. HDR10+ is used only when the display takes HDR10+; otherwise the disc plays in Dolby Vision."
+msgstr ""
+
+#. Option: play such a Blu-ray in HDR10+
+msgctxt "#60401"
+msgid "Prefer HDR10+"
+msgstr ""
+
+#. Option: play such a Blu-ray in Dolby Vision
+msgctxt "#60402"
+msgid "Prefer Dolby Vision"
+msgstr ""

@@ -980,6 +980,9 @@ void CVideoPlayer::OnStartup()
 
 bool CVideoPlayer::OpenInputStream()
 {
+  // A Blu-ray playlist's Dolby Vision decline (aml_dv_should_decline) belongs
+  // to that playlist only; the demuxer decides it again for a Blu-ray.
+  aml_dv_set_declined(false);
   m_pInputBluray.reset();
   if (m_pInputStream.use_count() > 1)
     throw std::runtime_error("m_pInputStream reference count is greater than 1");
@@ -4558,6 +4561,9 @@ void CVideoPlayer::OnExit()
   m_pInputBluray.reset();
   aml_set_disc_mode_hold(false);
   aml_set_disc_mode_anchored(false);
+  // After the decoders have closed, so their teardown saw the same Dolby
+  // Vision state their open did.
+  aml_dv_set_declined(false);
   if (m_pInputStream.use_count() > 1)
     throw std::runtime_error("m_pInputStream reference count is greater than 1");
   m_pInputStream.reset();

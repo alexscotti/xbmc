@@ -423,8 +423,7 @@ bool CDVDVideoCodecAmlogic::Open(CDVDStreamInfo &hints, CDVDCodecOptions &option
       {
         if (aml_support_dolby_vision())
         {
-          bool user_dv_disable = CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
-              CSettings::SETTING_COREELEC_AMLOGIC_DV_DISABLE);
+          bool user_dv_disable = aml_dv_user_disabled();
 
           // Dolby Vision L5 active-area (letterbox) mode: Source / Zero / Auto-
           // detect. Applies in both LED modes (the DV core masks bars from the RPU

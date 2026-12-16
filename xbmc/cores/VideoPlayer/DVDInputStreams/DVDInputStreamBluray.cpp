@@ -3196,6 +3196,28 @@ bool CDVDInputStreamBluray::GetDiscStreamHdrMetadata(int pid, bool& isDolbyVisio
 #endif
 }
 
+void CDVDInputStreamBluray::GetDiscHdrLayers(bool& hasDolbyVision, bool& hasHdrPlus)
+{
+  hasDolbyVision = false;
+  hasHdrPlus = false;
+#if (BLURAY_VERSION >= BLURAY_VERSION_CODE(1, 5, 0))
+  if (!m_titleInfo || m_titleInfo->clip_count == 0)
+    return;
+
+  // same clip fallback as GetDiscStreamHdrMetadata
+  const BLURAY_CLIP_INFO* clip = m_clip ? m_clip : &m_titleInfo->clips[0];
+  if (clip->dv_stream_count > 0)
+    hasDolbyVision = true;
+  for (uint8_t i = 0; i < clip->video_stream_count; i++)
+  {
+    if (clip->video_streams[i].dynamic_range_type == BLURAY_DYNAMIC_RANGE_DOLBY_VISION)
+      hasDolbyVision = true;
+    if (clip->video_streams[i].hdr_plus_flag)
+      hasHdrPlus = true;
+  }
+#endif
+}
+
 bool CDVDInputStreamBluray::GetDiscVideoFrameRate(int pid,
                                                   int& rate,
                                                   int& scale,

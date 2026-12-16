@@ -293,9 +293,40 @@ bool aml_support_dolby_vision()
   return (support_dv == 1);
 }
 
+static std::atomic<bool> s_dv_declined{false};
+
+void aml_dv_set_declined(bool declined)
+{
+  if (s_dv_declined.exchange(declined) != declined)
+    CLog::Log(LOGINFO, "aml_dv_set_declined: Dolby Vision {} for this playlist", declined
+              ? "declined (it also carries HDR10+, which the display takes and the user prefers)"
+              : "no longer declined");
+}
+
+bool aml_dv_declined() { return s_dv_declined.load(); }
+
+bool aml_dv_user_disabled()
+{
+  return s_dv_declined.load() || CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
+                                     CSettings::SETTING_COREELEC_AMLOGIC_DV_DISABLE);
+}
+
+bool aml_dv_should_decline(bool discHasDv, bool discHasHdr10Plus)
+{
+  if (!discHasDv || !discHasHdr10Plus)
+    return false;
+  // 0 = Prefer HDR10+ (the default), 1 = Prefer Dolby Vision.
+  if (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
+          CSettings::SETTING_COREELEC_AMLOGIC_DV_BLURAY_DUAL_HDR) != 0)
+    return false;
+  // A display without HDR10+ would get the HDR10 base instead: Dolby Vision
+  // is the better of what it can take.
+  return aml_display_support_hdr10plus();
+}
+
 bool aml_dolby_vision_enabled()
 {
-  bool dv_user_enabled(!CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(CSettings::SETTING_COREELEC_AMLOGIC_DV_DISABLE));
+  bool dv_user_enabled(!aml_dv_user_disabled());
 
   bool dv_enabled = (!!aml_support_dolby_vision() &&
                      static_cast<CWinSystemAmlogic*>(CServiceBroker::GetWinSystem())
@@ -311,8 +342,7 @@ bool aml_dv_core_active()
   // DV, and either the display advertises DV or a non-bypass VS10 mode is
   // pending). Mirrors the dv_enable decision in CAMLCodec::OpenDecoder so the
   // BL+EL merge and RPU handling stay consistent with whether the core runs.
-  const bool dv_user_enabled(!CServiceBroker::GetSettingsComponent()->GetSettings()->
-    GetBool(CSettings::SETTING_COREELEC_AMLOGIC_DV_DISABLE));
+  const bool dv_user_enabled(!aml_dv_user_disabled());
   if (!aml_support_dolby_vision() || !dv_user_enabled)
     return false;
   return aml_display_support_dv() ||
@@ -355,8 +385,7 @@ bool aml_dv_source_engages_core()
   // instead of playing base-layer-only. Reads the DV-source VS10 SETTING, not the
   // per-stream pending (aml_dv_core_active), because the demuxer classifies
   // streams before VideoPlayer resolves the pending mode.
-  const bool dv_user_enabled(!CServiceBroker::GetSettingsComponent()->GetSettings()->
-    GetBool(CSettings::SETTING_COREELEC_AMLOGIC_DV_DISABLE));
+  const bool dv_user_enabled(!aml_dv_user_disabled());
   if (!aml_support_dolby_vision() || !dv_user_enabled)
     return false;
   return aml_display_support_dv() ||
@@ -367,7 +396,7 @@ bool aml_dv_source_engages_core()
 bool aml_convert_to_dv_by_vs_engine(StreamHdrType hdrType)
 {
   const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
-  bool dv_user_enabled(!settings->GetBool(CSettings::SETTING_COREELEC_AMLOGIC_DV_DISABLE));
+  bool dv_user_enabled(!aml_dv_user_disabled());
   bool user_convert_to_dv;
 
   if (hdrType == StreamHdrType::HDR_TYPE_NONE)

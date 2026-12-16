@@ -75,6 +75,19 @@ bool aml_support_av1();
 bool aml_support_avs2();
 bool aml_support_avs3();
 bool aml_support_dolby_vision();
+// The user's "Dolby Vision" switch (coreelec.amlogic.disabledolbyvision) as the
+// DV paths must read it: off, or declined for the stream playing now (below).
+// Every DV decision reads this rather than the setting.
+bool aml_dv_user_disabled();
+// A Blu-ray playlist that carries both a Dolby Vision layer and HDR10+ plays as
+// HDR10+ when coreelec.amlogic.dolbyvision.bluray.dualhdr is "Prefer HDR10+"
+// (the default) and the display takes HDR10+. Declining is exactly the path the
+// Dolby Vision switch being off takes, for this playlist only: set by the
+// demuxer when it builds a Blu-ray's streams, cleared when it builds any other
+// streams and when it is disposed.
+bool aml_dv_should_decline(bool discHasDv, bool discHasHdr10Plus);
+void aml_dv_set_declined(bool declined);
+bool aml_dv_declined();
 bool aml_dolby_vision_enabled();
 bool aml_dv_core_active();
 // True when this stream will leave the box as player-led low-latency Dolby

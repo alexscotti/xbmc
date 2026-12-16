@@ -240,6 +240,12 @@ public:
   // Returns true if the pid is listed in the current clip's stream tables;
   // flags report the DV extension table / per-stream HDR10+ attribute.
   bool GetDiscStreamHdrMetadata(int pid, bool& isDolbyVision, bool& isHdrPlus);
+  /*! The current playlist's video, as its STN table states it: a Dolby Vision
+   * layer anywhere (a DV video stream, or the DV extension stream table of a
+   * profile 7 disc) and an HDR10+ flag on any primary video stream. A profile 7
+   * disc carries the two on different pids, so GetDiscStreamHdrMetadata (one
+   * pid) never reports both. False and false when unknown. */
+  void GetDiscHdrLayers(bool& hasDolbyVision, bool& hasHdrPlus);
   /* the frame rate the playlist's STN table declares for a video pid, and
    * whether its format is progressive; false when the pid or rate is unknown */
   bool GetDiscVideoFrameRate(int pid, int& rate, int& scale, bool& progressive) const;

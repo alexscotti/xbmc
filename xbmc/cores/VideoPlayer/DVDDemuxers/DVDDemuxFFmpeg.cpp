@@ -276,6 +276,7 @@ bool CDVDDemuxFFmpeg::Open(const std::shared_ptr<CDVDInputStream>& pInput, bool 
   const AVInputFormat* iformat = nullptr;
   std::string strFile;
   m_streaminfo = streaminfo;
+  m_fileinfo = fileinfo;
   m_currentPts = DVD_NOPTS_VALUE;
   m_speed = DVD_PLAYSPEED_NORMAL;
   m_program = UINT_MAX;
@@ -1930,6 +1931,22 @@ void CDVDDemuxFFmpeg::CreateStreams(unsigned int program)
   // partner that cannot arrive - no picture, and the queue grows until the
   // system OOM-kills Kodi. AddStream re-derives both below.
   m_dv_dual_stream = false;
+
+#ifdef HAVE_LIBBLURAY
+  // Before any stream is added: AddStream's Dolby Vision decisions (the 0x1015
+  // enhancement layer kept or discarded, the STN promotion, the dual-layer
+  // pairing) all read aml_dv_user_disabled(). Decided per playlist, here,
+  // because this is also where a playlist switch rebuilds the streams. Only
+  // the playback demuxer: a CDVDFileInfo probe must not change what plays.
+  if (!m_fileinfo && m_pInput && m_pInput->IsStreamType(DVDSTREAM_TYPE_BLURAY))
+  {
+    bool discDV = false;
+    bool discHdrPlus = false;
+    std::static_pointer_cast<CDVDInputStreamBluray>(m_pInput)->GetDiscHdrLayers(discDV,
+                                                                                 discHdrPlus);
+    aml_dv_set_declined(aml_dv_should_decline(discDV, discHdrPlus));
+  }
+#endif
 
   // changes must keep increasing across rebuilds; consumers detect a rebuild by comparing values
   std::map<int, int> prevChanges;

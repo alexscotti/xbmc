@@ -508,6 +508,7 @@ public:
   static constexpr auto SETTING_COREELEC_AMLOGIC_DV_GUI_SINK_PEAK = "coreelec.amlogic.dolbyvision.gui.sinkpeak";
   static constexpr auto SETTING_COREELEC_AMLOGIC_DV_HDR10PLUS_CONVERT = "coreelec.amlogic.dolbyvision.hdr10plus.convert";
   static constexpr auto SETTING_COREELEC_AMLOGIC_DV_DUAL_PRIORITY = "coreelec.amlogic.dolbyvision.dual.priority";
+  static constexpr auto SETTING_COREELEC_AMLOGIC_DV_BLURAY_DUAL_HDR = "coreelec.amlogic.dolbyvision.bluray.dualhdr";
   static constexpr auto SETTING_COREELEC_AMLOGIC_DV_NONDV_STOCKCONVERT = "coreelec.amlogic.dolbyvision.nondv.stockconvert";
   static constexpr auto SETTING_COREELEC_DETECT_BROKEN_FILES = "coreelec.detectbrokenfiles";
   static constexpr auto SETTING_CACHE_HARDDISK = "cache.harddisk";
