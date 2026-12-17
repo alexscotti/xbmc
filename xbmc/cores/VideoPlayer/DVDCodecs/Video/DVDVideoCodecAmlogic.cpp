@@ -964,11 +964,36 @@ bool CDVDVideoCodecAmlogic::AddData(const DemuxPacket &packet)
           if (m_layerLastDemuxDts[layer] != DVD_NOPTS_VALUE &&
               fabs(pairDts - m_layerLastDemuxDts[layer]) > DVD_MSEC_TO_TIME(1000))
           {
+            CLog::Log(LOGINFO, "CDVDVideoCodecAmlogic::{}: {} demux dts jumped {:.3f} -> {:.3f} "
+                               "- that layer is on a new clip",
+                      __FUNCTION__, packet.isELPackage ? "EL" : "BL",
+                      m_layerLastDemuxDts[layer] / DVD_TIME_BASE, pairDts / DVD_TIME_BASE);
             m_layerOnNewClip[layer] = true;
             if (m_layerOnNewClip[1 - layer])
               m_layerOnNewClip[0] = m_layerOnNewClip[1] = false;
           }
           m_layerLastDemuxDts[layer] = pairDts;
+
+          // A layer marked as left behind on the old clip whose packet lands
+          // where the other layer is now has reached the new clip without a
+          // jump of its own. Alphaville, 2026-12-17: after a chapter skip the
+          // EL was marked on a new clip and the BL never was, though the BL
+          // ran frame for frame with the newest queued EL. The straggler rule
+          // below then dropped every BL as "the clip that ended" and video
+          // never came back while audio played on. Clear the marks here: a
+          // real straggler is seconds away from the other layer (The Abyss:
+          // 16.6s), not on top of it.
+          if (m_layerOnNewClip[1 - layer] && !m_layerOnNewClip[layer] &&
+              m_layerLastDemuxDts[1 - layer] != DVD_NOPTS_VALUE &&
+              fabs(pairDts - m_layerLastDemuxDts[1 - layer]) < DL_STALE_QUEUE_LEAD)
+          {
+            CLog::Log(LOGINFO, "CDVDVideoCodecAmlogic::{}: {} demux dts {:.3f} is with the {} "
+                               "({:.3f}) - both layers are on the new clip",
+                      __FUNCTION__, packet.isELPackage ? "EL" : "BL", pairDts / DVD_TIME_BASE,
+                      packet.isELPackage ? "BL" : "EL",
+                      m_layerLastDemuxDts[1 - layer] / DVD_TIME_BASE);
+            m_layerOnNewClip[0] = m_layerOnNewClip[1] = false;
+          }
         }
 
         while (!dual_layer_converted && !m_packages.empty())
