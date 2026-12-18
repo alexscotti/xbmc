@@ -300,4 +300,7 @@ private:
   // with nothing in the log. Report one, and its recovery.
   std::chrono::steady_clock::time_point m_park_start{};
   bool            m_park_reported = false;
+  // the stuck tail of a drained FEL stream got its one push (see PadDrainedFelTail)
+  bool            m_drainTailPadded = false;
+  void            PadDrainedFelTail(int data_len);
 };

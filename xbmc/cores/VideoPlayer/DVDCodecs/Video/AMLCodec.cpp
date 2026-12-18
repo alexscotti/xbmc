@@ -2203,6 +2203,7 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, bool isDualSt
   m_felGuardEligible = false; // decided below, from this stream's hints
   m_park_start = {};
   m_park_reported = false;
+  m_drainTailPadded = false;
   m_park_last_data_len = -1;
   m_sessionGen++;
 
@@ -3080,6 +3081,7 @@ void CAMLCodec::Reset()
   // an idle-input park belongs to the session that was just flushed
   m_park_start = {};
   m_park_reported = false;
+  m_drainTailPadded = false;
 
   SetSpeed(m_speed);
 
@@ -3092,6 +3094,7 @@ bool CAMLCodec::AddData(uint8_t *pData, size_t iSize, double dts, double pts)
   {
     m_no_data_since_reset = false;
     m_probe_input_seq++;
+    m_drainTailPadded = false;
   }
 
   int data_len, free_len, size;
@@ -4182,6 +4185,11 @@ CDVDVideoCodec::VCReturn CAMLCodec::GetPicture(VideoPicture *pVideoPicture)
                 data_len, idleInputLimit, buffer_level, m_buffer_level_ready, m_drain, m_speed);
     }
 
+    if (m_drain && m_felIdrPadding && !m_drainTailPadded && data_len > 0 &&
+        m_speed == DVD_PLAYSPEED_NORMAL && streambuffer && !am_private->am_pkt.isvalid &&
+        (parkNow - m_park_start) > std::chrono::milliseconds(250))
+      PadDrainedFelTail(data_len);
+
     m_tp_last_frame = std::chrono::steady_clock::now();
     return CDVDVideoCodec::VC_BUFFER;
   }
@@ -4222,6 +4230,58 @@ CDVDVideoCodec::VCReturn CAMLCodec::GetPicture(VideoPicture *pVideoPicture)
   }
 
   return CDVDVideoCodec::VC_BUFFER;
+}
+
+void CAMLCodec::PadDrainedFelTail(int data_len)
+{
+  // The last access unit of a dual-layer Dolby Vision stream never decodes:
+  // the vh265 parser fetches in 16K quanta (cached=8192 need_size=16384) and
+  // nothing follows the final unit to make up the quantum, nor a start code to
+  // end its last NAL. The base layer of that unit is shown without its
+  // enhancement layer ("AMDV ERROR: bl(...) not found el"), the Dolby core turns
+  // VD1 off, and the screen stays black on the clip's last frame. A short menu
+  // clip ending on its last frame is exactly the case where that frame is all
+  // the viewer sees: 10 Cloverfield Lane's 117-frame DV menu lead-in, black
+  // until a key was pressed (Staten, 2026-12-18; 2353 bytes left in the
+  // buffer, drain latched, for minutes).
+  //
+  // Drain means no more input is coming, so pushing padding behind the tail is
+  // safe: an enhancement-layer filler (wrapped as UNSPEC63, like every EL NAL
+  // in the merged stream) ends the last EL NAL, a base-layer filler ends that,
+  // and together they clear the parser's fetch quantum. Filler NAL units carry
+  // nothing a decoder acts on. Once per drain: the next packet re-arms it.
+  static constexpr uint32_t payload = CBitstreamConverter::DV_FEL_TINY_AU_THRESHOLD;
+  static constexpr uint8_t FD_NUT = 38;   // HEVC filler data
+  static constexpr uint8_t UNSPEC63 = 63; // Dolby Vision EL wrapper
+  std::vector<uint8_t> pad;
+  pad.reserve(2 * (payload + 8));
+  // EL: start code, UNSPEC63 wrapper header, then the filler NAL's own header
+  pad.insert(pad.end(), {0, 0, 1, UNSPEC63 << 1, 1,
+                         FD_NUT << 1, 1});
+  pad.insert(pad.end(), payload - 1, 0xFF);
+  pad.push_back(0x80);
+  // BL: start code and filler header
+  pad.insert(pad.end(), {0, 0, 1, FD_NUT << 1, 1});
+  pad.insert(pad.end(), payload - 1, 0xFF);
+  pad.push_back(0x80);
+
+  m_drainTailPadded = true;
+  size_t written = 0;
+  for (int tries = 0; written < pad.size() && tries < 20; ++tries)
+  {
+    const int ret = m_dll->codec_write(&am_private->vcodec, pad.data() + written,
+                                       static_cast<int>(pad.size() - written));
+    if (ret > 0)
+      written += static_cast<size_t>(ret);
+    else if (errno != EAGAIN)
+      break;
+    else
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  CLog::Log(LOGINFO,
+            "CAMLCodec::{}: drained FEL stream left {} bytes undecoded - pushed {} of {} bytes "
+            "of filler so its last access unit decodes",
+            __FUNCTION__, data_len, written, pad.size());
 }
 
 void CAMLCodec::SetSpeed(int speed)
