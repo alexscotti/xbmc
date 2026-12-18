@@ -107,6 +107,8 @@ bool aml_display_support_dv();
 // The DV mode in force: the setting, with Auto resolved against the display.
 bool aml_dv_player_led();
 bool aml_display_support_3d();
+// The display offers a 2160-line mode (its last report, kept across a disconnect).
+bool aml_display_support_uhd();
 bool aml_display_support_hdr_pq();
 bool aml_display_support_hdr_hlg();
 bool aml_display_support_hdr10plus();

@@ -3935,7 +3935,12 @@ void CDVDInputStreamBluray::ApplyUHDCapabilities()
     // PSR26 bit 0 is the display's UHD resolution, beside bit 1's HDR10. The
     // S&M enumeration above starts at 0x02, and Universal's BD-J framework
     // (M3GAN 2.0) tests both, naming the neither-bit state DISPLAY_HD_SDR; a
-    // UHD title without both plays its "UHD not available" playlist.
+    // UHD title without both plays its "UHD not available" playlist. The
+    // display's own mode list counts as well as Kodi's resolution list: the
+    // latter is incomplete while the HDMI link reconnects, which the HDFury
+    // does as the gui starts a film (see CAMLDisplay::aml_refresh_display_caps).
+    if (aml_display_support_uhd())
+      uhdDisplayCap |= 0x01;
     const CDisplaySettings& displaySettings = CDisplaySettings::GetInstance();
     for (size_t i = RES_DESKTOP; i < displaySettings.ResolutionInfoSize(); ++i)
     {

@@ -229,6 +229,8 @@ public:
   bool aml_display_support_dv() const
     { return m_hdr_caps.SupportsDolbyVision() != DolbyVisionFormat::DOLBYVISION_TYPE_NONE; }
   bool aml_display_support_3d() const { return m_support_3d; }
+  // the display offers a 2160-line mode; kept across a disconnect like the HDR caps
+  bool aml_display_support_uhd() const { return m_support_uhd; }
 private:
   std::unique_ptr<CAMLDRMUtils> m_amlDRMUtils;
   bool aml_mode_to_resolution(const char *mode, RESOLUTION_INFO *res);
@@ -243,4 +245,5 @@ private:
   CHDRCapabilities m_hdr_caps;
   bool m_is_widescreen = false;
   bool m_support_3d = false;
+  bool m_support_uhd = false;
 };

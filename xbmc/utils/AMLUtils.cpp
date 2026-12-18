@@ -465,6 +465,14 @@ bool aml_display_support_3d()
   return winSystem->GetAmlDisplay()->aml_display_support_3d();
 }
 
+bool aml_display_support_uhd()
+{
+  auto* winSystem = static_cast<CWinSystemAmlogic*>(CServiceBroker::GetWinSystem());
+  if (!winSystem || !winSystem->GetAmlDisplay())
+    return false;
+  return winSystem->GetAmlDisplay()->aml_display_support_uhd();
+}
+
 bool aml_display_support_hdr_pq()
 {
   bool support = false;

@@ -1384,6 +1384,21 @@ void CAMLDisplay::aml_refresh_display_caps()
     support_3d = amhdmitx0_support_3d.Get<int>().value_or(0);
 
   m_support_3d = support_3d;
+
+  // refresh UHD resolution: the EDID's mode list, read from the transmitter.
+  // Kodi's resolution list is rebuilt from the same source but is empty or
+  // partial while a reconnect is in progress, and a Blu-ray opened in that
+  // window reported a non-UHD display to the disc (PSR26 bit 0) - 10 Cloverfield
+  // Lane then plays its two-minute "UHD player required" warning and a menu clip
+  // that goes black (Staten, 2026-12-18). An empty read keeps the last answer.
+  CSysfsPath disp_cap{"/sys/class/amhdmitx/amhdmitx0/disp_cap"};
+  if (disp_cap.Exists())
+  {
+    const std::string modes = disp_cap.Get<std::string>().value_or("");
+    if (!modes.empty())
+      m_support_uhd = modes.find("2160p") != std::string::npos ||
+                      modes.find("smpte") != std::string::npos;
+  }
 }
 
 bool CAMLDisplay::set_native_resolution(const RESOLUTION_INFO &res, std::string framebuffer_name,
