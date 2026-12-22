@@ -158,6 +158,9 @@ bool aml_source_direct_wire_mismatch();
 // 9020, safa_scaler_filter), applied at once. A kernel without the parameter
 // ignores it.
 void aml_apply_scaling_filter(int filter);
+// The stream's chroma_sample_loc_type (0-5, -1 unknown) for the video layer
+// (common_drivers 9024, xbmc_chroma_loc_type).
+void aml_set_chroma_loc_type(int type);
 bool aml_dv_wire_format_is_lldv();
 // Disc-session DV latch: active while a Blu-ray whose content includes Dolby
 // Vision plays in navigation (menu) mode on a DV-capable display. Menu-domain

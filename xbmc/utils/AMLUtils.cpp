@@ -747,6 +747,17 @@ void aml_apply_scaling_filter(int filter)
   CLog::Log(LOGINFO, "aml_apply_scaling_filter: scaler filter {}", filter);
 }
 
+// The hardware decoders do not report the stream's chroma_sample_loc_type,
+// which the video layer needs to place the chroma lines (common_drivers 9024);
+// -1 = unknown, the video layer then centres them. A kernel without the
+// parameter is left alone.
+void aml_set_chroma_loc_type(int type)
+{
+  CSysfsPath param{"/sys/module/aml_media/parameters/xbmc_chroma_loc_type"};
+  if (param.Exists())
+    param.Set(type);
+}
+
 bool aml_dv_wire_format_is_lldv()
 {
   return aml_dv_player_led();

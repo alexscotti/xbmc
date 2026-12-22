@@ -2330,6 +2330,18 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, bool isDualSt
   if (hdrType.size())
     CLog::Log(LOGDEBUG, "CAMLCodec::OpenDecoder hdr type: {}", hdrType);
 
+  // Written before the decoder starts, so the video layer sites the first frame by it.
+  // Without an SPS in the extradata, AddData looks for one in the first packets.
+  bool chromaLocSignalled;
+  const int chromaLocType = CBitstreamConverter::GetChromaSampleLocType(
+      hints.codec, hints.extradata.GetData(), hints.extradata.GetSize(), &chromaLocSignalled);
+  m_chromaLocPackets =
+      chromaLocType == CBitstreamConverter::CHROMA_LOC_NO_SPS ? CHROMA_LOC_MAX_PACKETS : 0;
+  CLog::Log(LOGINFO, "CAMLCodec::OpenDecoder chroma_sample_loc_type: {}{}",
+            m_chromaLocPackets ? "SPS in-band" : std::to_string(chromaLocType),
+            chromaLocType >= 0 && !chromaLocSignalled ? " (default)" : "");
+  aml_set_chroma_loc_type(m_chromaLocPackets ? -1 : chromaLocType);
+
   if (hints.hdrType == StreamHdrType::HDR_TYPE_DOLBYVISION)
     CLog::Log(LOGINFO, "CAMLCodec::OpenDecoder DOVI: version {:d}.{:d}, profile {:d}{}",
       hints.dovi.dv_version_major, hints.dovi.dv_version_minor, hints.dovi.dv_profile,
@@ -2849,6 +2861,7 @@ void CAMLCodec::CloseDecoder()
   int dolby_vision_policy = AmlDisplay->aml_get_drmProperty("dv_policy", DRM_MODE_OBJECT_CRTC);
   bool dv_enabled(AmlDisplay->aml_get_drmProperty("dv_enable", DRM_MODE_OBJECT_CRTC));
   CLog::Log(LOGDEBUG, "CAMLCodec::CloseDecoder");
+  m_chromaLocPackets = 0;
 
   SetPollDevice(-1);
   // the vsync presenter reads no clock sync phase until a picture is queued or released again
@@ -2910,6 +2923,7 @@ void CAMLCodec::CloseDecoder()
   m_dll->codec_close(&am_private->vcodec);
   dumpfile_close(am_private);
   m_opened = false;
+  aml_set_chroma_loc_type(-1);
 
   am_packet_release(&am_private->am_pkt);
   am_private->extradata = {};
@@ -3152,6 +3166,23 @@ bool CAMLCodec::AddData(uint8_t *pData, size_t iSize, double dts, double pts)
       pts / DVD_TIME_BASE
     );
     return false;
+  }
+
+  if (m_chromaLocPackets > 0 && iSize > 0)
+  {
+    // Before the decoder gets this packet, so before its first frame is shown.
+    bool signalled;
+    const int type =
+        CBitstreamConverter::GetChromaSampleLocType(m_hints.codec, pData, iSize, &signalled);
+    if (type != CBitstreamConverter::CHROMA_LOC_NO_SPS)
+    {
+      CLog::Log(LOGINFO, "CAMLCodec::{}: in-band chroma_sample_loc_type: {}{}", __FUNCTION__, type,
+                type >= 0 && !signalled ? " (default)" : "");
+      aml_set_chroma_loc_type(type);
+      m_chromaLocPackets = 0;
+    }
+    else
+      m_chromaLocPackets--;
   }
 
   if (am_private->hdr_buf.size > 0)
