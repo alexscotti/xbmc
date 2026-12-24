@@ -1390,7 +1390,7 @@ void CAMLDisplay::aml_refresh_display_caps()
   // partial while a reconnect is in progress, and a Blu-ray opened in that
   // window reported a non-UHD display to the disc (PSR26 bit 0) - 10 Cloverfield
   // Lane then plays its two-minute "UHD player required" warning and a menu clip
-  // that goes black (Staten, 2026-12-18). An empty read keeps the last answer.
+  // that goes black (2026-12-18). An empty read keeps the last answer.
   CSysfsPath disp_cap{"/sys/class/amhdmitx/amhdmitx0/disp_cap"};
   if (disp_cap.Exists())
   {

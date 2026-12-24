@@ -4273,7 +4273,7 @@ void CAMLCodec::PadDrainedFelTail(int data_len)
   // VD1 off, and the screen stays black on the clip's last frame. A short menu
   // clip ending on its last frame is exactly the case where that frame is all
   // the viewer sees: 10 Cloverfield Lane's 117-frame DV menu lead-in, black
-  // until a key was pressed (Staten, 2026-12-18; 2353 bytes left in the
+  // until a key was pressed (2026-12-18; 2353 bytes left in the
   // buffer, drain latched, for minutes).
   //
   // Drain means no more input is coming, so pushing padding behind the tail is
