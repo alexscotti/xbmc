@@ -10,6 +10,8 @@
 
 #include "ServiceBroker.h"
 #include "guilib/GUIComponent.h"
+#include "guilib/GUIMessage.h"
+#include "guilib/GUIMessageIDs.h"
 #include "guilib/GUIWindowManager.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
@@ -98,9 +100,16 @@ VisibleArea GetVisibleArea()
     lock.unlock();
     CLog::Log(LOGINFO, "Symphony: the part of the frame that is seen: {:.4f} {:.4f} {:.4f} {:.4f}",
               area.x, area.y, area.width, area.height);
+    // The GUI's scale has changed, as it does with the resolution: the fonts
+    // are made for a scale, so they are loaded again and the windows told
+    // (queued: this runs inside a window's own processing).
     CGUIComponent* gui = CServiceBroker::GetGUI();
     if (gui)
+    {
+      CGUIMessage msg(GUI_MSG_NOTIFY_ALL, 0, 0, GUI_MSG_WINDOW_RESIZE);
+      gui->GetWindowManager().SendThreadMessage(msg);
       gui->GetWindowManager().MarkDirty();
+    }
   }
   return area;
 }
