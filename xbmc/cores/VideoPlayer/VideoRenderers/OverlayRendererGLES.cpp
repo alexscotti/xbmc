@@ -416,6 +416,24 @@ COverlayTextureGLES::COverlayTextureGLES(const CDVDOverlaySpu& o)
   m_pma = !!USE_PREMULTIPLIED_ALPHA;
 }
 
+CRect COverlayTextureGLES::Bounds(const SRenderState& state) const
+{
+  // as Render places it
+  if (m_pos == POSITION_RELATIVE)
+    return CRect(state.x - state.width * 0.5f, state.y - state.height * 0.5f,
+                 state.x + state.width * 0.5f, state.y + state.height * 0.5f);
+  return CRect(state.x, state.y, state.x + state.width, state.y + state.height);
+}
+
+CRect COverlayGlyphGLES::Bounds(const SRenderState& state) const
+{
+  // Render moves the glyphs' frame to state.x, state.y and scales it
+  if (m_glyphBox.IsEmpty())
+    return CRect();
+  return CRect(state.x + m_glyphBox.x1 * state.width, state.y + m_glyphBox.y1 * state.height,
+               state.x + m_glyphBox.x2 * state.width, state.y + m_glyphBox.y2 * state.height);
+}
+
 std::shared_ptr<COverlay> COverlay::Create(ASS_Image* images, float width, float height)
 {
   return std::make_shared<COverlayGlyphGLES>(images, width, height);
@@ -429,6 +447,7 @@ COverlayGlyphGLES::COverlayGlyphGLES(ASS_Image* images, float width, float heigh
   m_pos = POSITION_RELATIVE;
   m_x = 0.0f;
   m_y = 0.0f;
+  m_isText = true;
 
   SQuads quads;
   if (!convert_quad(images, quads, static_cast<int>(width)))
@@ -466,6 +485,14 @@ COverlayGlyphGLES::COverlayGlyphGLES(ASS_Image* images, float width, float heigh
       vt[s].u = scale_u;
       vt[s].v = scale_v;
     }
+
+    // Symphony: the box all the glyphs lie in (Bounds)
+    const CRect quadBox(vs->x * scale_x, vs->y * scale_y, (vs->x + vs->w) * scale_x,
+                        (vs->y + vs->h) * scale_y);
+    if (i == 0)
+      m_glyphBox = quadBox;
+    else
+      m_glyphBox.Union(quadBox);
 
     vt[0].x *= vs->x;
     vt[0].u *= vs->u;

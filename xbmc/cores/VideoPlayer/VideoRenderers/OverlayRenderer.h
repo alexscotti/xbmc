@@ -62,6 +62,14 @@ namespace OVERLAY {
 
     virtual void Render(SRenderState& state) = 0;
 
+    /*!
+     * \brief Symphony: the rectangle the overlay's picture covers when
+     * rendered with this state, for a subtitle to be kept on the part of the
+     * frame that is seen (windowing/SymphonyVisible.h)
+     * \return the rectangle, or an empty one when it is not known
+     */
+    virtual CRect Bounds(const SRenderState& state) const { return CRect(); }
+
     enum EType
     {
       TYPE_NONE,
@@ -100,6 +108,9 @@ namespace OVERLAY {
 
     int m_3dSubtitleDepth{0};
     bool m_pgsSubtitle{false};
+
+    // Symphony: a text subtitle (libass glyphs)
+    bool m_isText{false};
 
   protected:
     /*!

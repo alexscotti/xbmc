@@ -1,0 +1,132 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#include "SymphonyVisible.h"
+
+#include "ServiceBroker.h"
+#include "guilib/GUIComponent.h"
+#include "guilib/GUIWindowManager.h"
+#include "settings/Settings.h"
+#include "settings/SettingsComponent.h"
+#include "utils/log.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <mutex>
+
+#include <sys/stat.h>
+
+namespace SYMPHONY
+{
+namespace
+{
+constexpr float MIN_SHARE = 0.2f;
+constexpr auto CHECK_EVERY = std::chrono::milliseconds(250);
+
+std::mutex g_lock;
+VisibleArea g_area;
+std::chrono::steady_clock::time_point g_checked{};
+struct timespec g_mtime{};
+off_t g_size{-1};
+
+VisibleArea ReadFile()
+{
+  struct stat st;
+  if (stat(VISIBLE_PATH, &st) != 0)
+  {
+    g_size = -1;
+    return {};
+  }
+  if (st.st_size == g_size && st.st_mtim.tv_sec == g_mtime.tv_sec &&
+      st.st_mtim.tv_nsec == g_mtime.tv_nsec)
+    return g_area;
+  g_size = st.st_size;
+  g_mtime = st.st_mtim;
+
+  char text[128] = {};
+  FILE* f = fopen(VISIBLE_PATH, "r");
+  if (!f)
+    return {};
+  const size_t n = fread(text, 1, sizeof(text) - 1, f);
+  fclose(f);
+  text[n] = 0;
+  return ParseVisibleArea(text);
+}
+} // namespace
+
+VisibleArea ParseVisibleArea(const char* text)
+{
+  VisibleArea a;
+  float x, y, w, h;
+  if (!text || sscanf(text, "%f %f %f %f", &x, &y, &w, &h) != 4)
+    return a;
+  if (!(x >= 0.0f && y >= 0.0f && w >= MIN_SHARE && h >= MIN_SHARE && x + w <= 1.0005f &&
+        y + h <= 1.0005f))
+    return a;
+  a.x = x;
+  a.y = y;
+  a.width = std::min(w, 1.0f - x);
+  a.height = std::min(h, 1.0f - y);
+  return a;
+}
+
+VisibleArea GetVisibleArea()
+{
+  std::unique_lock lock(g_lock);
+  const auto now = std::chrono::steady_clock::now();
+  if (now - g_checked < CHECK_EVERY)
+    return g_area;
+  g_checked = now;
+
+  VisibleArea area;
+  const auto settingsComponent = CServiceBroker::GetSettingsComponent();
+  const auto settings = settingsComponent ? settingsComponent->GetSettings() : nullptr;
+  if (!settings || settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SYMPHONYVP))
+    area = ReadFile();
+  else
+    g_size = -1; // read again when the setting comes back on
+
+  if (!(area == g_area))
+  {
+    g_area = area;
+    lock.unlock();
+    CLog::Log(LOGINFO, "Symphony: the part of the frame that is seen: {:.4f} {:.4f} {:.4f} {:.4f}",
+              area.x, area.y, area.width, area.height);
+    CGUIComponent* gui = CServiceBroker::GetGUI();
+    if (gui)
+      gui->GetWindowManager().MarkDirty();
+  }
+  return area;
+}
+
+void FitInto(float& x, float& y, float& w, float& h, float ax, float ay, float aw, float ah)
+{
+  if (w <= 0.0f || h <= 0.0f || aw <= 0.0f || ah <= 0.0f)
+    return;
+  if (x >= ax && y >= ay && x + w <= ax + aw && y + h <= ay + ah)
+    return;
+  const float k = std::min({1.0f, aw / w, ah / h});
+  w *= k;
+  h *= k;
+  x = ax + (aw - w) * 0.5f;
+  y = ay + (ah - h) * 0.5f;
+}
+
+float MoveInto(float lo, float hi, float areaLo, float areaHi, float margin)
+{
+  const float size = hi - lo;
+  if (size > areaHi - areaLo - 2.0f * margin)
+    return (areaLo + areaHi - size) * 0.5f - lo;
+  if (hi > areaHi - margin)
+    return areaHi - margin - hi;
+  if (lo < areaLo + margin)
+    return areaLo + margin - lo;
+  return 0.0f;
+}
+} // namespace SYMPHONY

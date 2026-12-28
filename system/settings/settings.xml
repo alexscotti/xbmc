@@ -69,6 +69,16 @@
           <default>false</default>
           <control type="toggle" />
         </setting>
+        <!-- Symphony: follow a SymphonyVP video processor this box feeds
+             (the box's symphony-vppair service finds it): send what it asks
+             for, and keep subtitles and the GUI on the part of the frame it
+             shows. windowing/SymphonyVisible.h reads the setting; the
+             service reads it over JSON-RPC. -->
+        <setting id="videoplayer.symphonyvp" type="boolean" label="14459" help="14460">
+          <level>1</level>
+          <default>true</default>
+          <control type="toggle" />
+        </setting>
         <!-- Symphony: the AM9 Pro's video scaler filter (common_drivers 9020,
              safa_scaler_filter). aml_apply_scaling_filter. -->
         <setting id="videoplayer.scalingfilter" type="integer" label="14445" help="14446">

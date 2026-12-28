@@ -9,6 +9,7 @@
 #include "GraphicContext.h"
 
 #include "ServiceBroker.h"
+#include "SymphonyVisible.h"
 #include "WinSystem.h"
 #include "application/ApplicationComponents.h"
 #include "application/ApplicationPlayer.h"
@@ -715,6 +716,20 @@ void CGraphicContext::GetGUIScaling(const RESOLUTION_INFO &res, float &scaleX, f
     fZoom = fZoom / info.fPixelRatio;
     fToPosY -= fToHeight * fZoom * 0.5f;
     fToHeight *= fZoom + 1.0f;
+
+    // Symphony: a video processor after the box shows part of the frame only
+    // (SymphonyVisible.h): the GUI goes inside that part, its shape kept.
+    const SYMPHONY::VisibleArea visible = SYMPHONY::GetVisibleArea();
+    if (!visible.Whole())
+    {
+      float x = fToPosX, y = fToPosY, w = fToWidth, h = fToHeight;
+      SYMPHONY::FitInto(x, y, w, h, visible.x * info.iWidth, visible.y * info.iHeight,
+                        visible.width * info.iWidth, visible.height * info.iHeight);
+      fToPosX = x;
+      fToPosY = y;
+      fToWidth = w;
+      fToHeight = h;
+    }
 
     scaleX = fFromWidth / fToWidth;
     scaleY = fFromHeight / fToHeight;

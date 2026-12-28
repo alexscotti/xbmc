@@ -26,6 +26,7 @@
 #include "settings/SettingsComponent.h"
 #include "utils/TimeUtils.h"
 #include "windowing/GraphicContext.h"
+#include "windowing/SymphonyVisible.h"
 #include "windowing/WinSystem.h"
 
 #include <algorithm>
@@ -34,6 +35,13 @@
 
 using namespace KODI;
 using namespace OVERLAY;
+
+namespace
+{
+// Symphony: the space kept between a subtitle moved onto the part of the frame
+// that is seen and that part's edge, as a share of its height
+constexpr float SUBTITLE_EDGE_MARGIN = 0.03f;
+} // namespace
 
 COverlay::COverlay()
 {
@@ -366,6 +374,26 @@ void CRenderer::Render(COverlay* o)
   }
 
   state.x += GetStereoscopicDepth(o->m_pgsSubtitle, o->m_3dSubtitleDepth);
+
+  // Symphony: a video processor after the box shows part of the frame only
+  // (windowing/SymphonyVisible.h). A subtitle that would land outside it - in
+  // a black bar the processor crops - is moved to its edge. Subtitles only:
+  // a disc menu's pieces keep their places.
+  if (o->m_isText || o->m_isPGS)
+  {
+    const SYMPHONY::VisibleArea visible = SYMPHONY::GetVisibleArea();
+    const CRect box = o->Bounds(state);
+    if (!visible.Whole() && !box.IsEmpty())
+    {
+      const RESOLUTION_INFO res = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
+      const CRect area(visible.x * res.iWidth, visible.y * res.iHeight,
+                       (visible.x + visible.width) * res.iWidth,
+                       (visible.y + visible.height) * res.iHeight);
+      state.x += SYMPHONY::MoveInto(box.x1, box.x2, area.x1, area.x2, 0.0f);
+      state.y += SYMPHONY::MoveInto(box.y1, box.y2, area.y1, area.y2,
+                                    area.Height() * SUBTITLE_EDGE_MARGIN);
+    }
+  }
 
   o->Render(state);
 }

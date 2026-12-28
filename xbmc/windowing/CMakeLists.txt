@@ -1,12 +1,14 @@
 set(SOURCES GraphicContext.cpp
             OSScreenSaver.cpp
             Resolution.cpp
+            SymphonyVisible.cpp
             WindowSystemFactory.cpp
             WinSystem.cpp)
 
 set(HEADERS GraphicContext.h
             OSScreenSaver.h
             Resolution.h
+            SymphonyVisible.h
             WinEvents.h
             WindowSystemFactory.h
             WinSystem.h

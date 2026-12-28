@@ -33,6 +33,7 @@ public:
   ~COverlayTextureGLES() override;
 
   void Render(SRenderState& state) override;
+  CRect Bounds(const SRenderState& state) const override;
 
   GLuint m_texture = 0;
   float m_u;
@@ -51,6 +52,10 @@ public:
   ~COverlayGlyphGLES() override;
 
   void Render(SRenderState& state) override;
+  CRect Bounds(const SRenderState& state) const override;
+
+  // Symphony: the glyphs' box, in shares of the frame they were laid out in
+  CRect m_glyphBox;
 
   struct VERTEX
   {

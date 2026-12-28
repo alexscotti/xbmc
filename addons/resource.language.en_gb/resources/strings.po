@@ -924,6 +924,16 @@ msgctxt "#14458"
 msgid "1080p"
 msgstr ""
 
+#: system/settings/settings.xml
+msgctxt "#14459"
+msgid "Follow a SymphonyVP processor"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14460"
+msgid "When this box's HDMI output goes into a SymphonyVP video processor, the box finds it by itself. While it does, every video is sent the way the processor asks (its own resolution and frame rate, no conversion between SDR, HDR and Dolby Vision, the Dolby Vision kind the processor reads), and subtitles and the on-screen menus are kept on the part of the picture the processor puts on the screen. Your own settings are put back when the box no longer feeds a processor. Off: the box sends what its settings say and draws on the whole frame."
+msgstr ""
+
 #: xbmc/music/MusicDatabase.cpp
 msgctxt "#181"
 msgid "Select album"
