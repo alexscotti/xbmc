@@ -12,7 +12,9 @@
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIMessage.h"
 #include "guilib/GUIMessageIDs.h"
+#include "guilib/GUIWindow.h"
 #include "guilib/GUIWindowManager.h"
+#include "guilib/WindowIDs.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 #include "utils/log.h"
@@ -21,6 +23,7 @@
 #include <chrono>
 #include <cstdio>
 #include <mutex>
+#include <string>
 
 #include <sys/stat.h>
 
@@ -36,6 +39,24 @@ VisibleArea g_area;
 std::chrono::steady_clock::time_point g_checked{};
 struct timespec g_mtime{};
 off_t g_size{-1};
+
+std::string g_paired;
+
+// PAIRED_PATH's first line, or nothing
+std::string ReadPaired()
+{
+  char text[64] = {};
+  FILE* f = fopen(PAIRED_PATH, "r");
+  if (!f)
+    return "";
+  const size_t n = fread(text, 1, sizeof(text) - 1, f);
+  fclose(f);
+  std::string s(text, n);
+  const size_t end = s.find_first_of("\r\n");
+  if (end != std::string::npos)
+    s.erase(end);
+  return s;
+}
 
 VisibleArea ReadFile()
 {
@@ -87,12 +108,29 @@ VisibleArea GetVisibleArea()
   g_checked = now;
 
   VisibleArea area;
+  std::string paired;
   const auto settingsComponent = CServiceBroker::GetSettingsComponent();
   const auto settings = settingsComponent ? settingsComponent->GetSettings() : nullptr;
   if (!settings || settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SYMPHONYVP))
+  {
     area = ReadFile();
+    paired = ReadPaired();
+  }
   else
     g_size = -1; // read again when the setting comes back on
+
+  if (paired != g_paired)
+  {
+    CGUIComponent* gui = CServiceBroker::GetGUI();
+    CGUIWindow* home = gui ? gui->GetWindowManager().GetWindow(WINDOW_HOME) : nullptr;
+    if (home)
+    {
+      home->SetProperty(PAIRED_PROPERTY, paired);
+      g_paired = paired;
+      CLog::Log(LOGINFO, "Symphony: {}", paired.empty() ? "no longer feeds a video processor"
+                                                        : "feeds the video processor " + paired);
+    }
+  }
 
   if (!(area == g_area))
   {

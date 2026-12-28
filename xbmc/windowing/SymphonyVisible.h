@@ -26,6 +26,13 @@ namespace SYMPHONY
 {
 constexpr const char* VISIBLE_PATH = "/run/symphony-vp/visible";
 
+// While the box feeds a processor the service also keeps PAIRED_PATH: one line,
+// the processor's name for people. It is shown to skins as the home window's
+// property PAIRED_PROPERTY (empty when not paired), so a skin can say so, and
+// can leave out arrangements of its own for a cropped picture.
+constexpr const char* PAIRED_PATH = "/run/symphony-vp/paired";
+constexpr const char* PAIRED_PROPERTY = "SymphonyVP";
+
 struct VisibleArea
 {
   float x{0.0f};
