@@ -518,8 +518,10 @@ bool CFileItemHandler::FillFileItemList(const CVariant &parameterObject, CFileIt
   CFileOperations::FillFileItemList(parameterObject, list);
 
   std::string file = parameterObject["file"].asString();
+  // Bypass the directory cache: playing a file caches its folder's listing, and a
+  // file copied there since is not in it.
   if (!file.empty() &&
-      (URIUtils::IsURL(file) || (CFileUtils::Exists(file) && !CDirectory::Exists(file))))
+      (URIUtils::IsURL(file) || (CFileUtils::Exists(file, false) && !CDirectory::Exists(file))))
   {
     bool added = false;
     for (int index = 0; index < list.Size(); index++)
