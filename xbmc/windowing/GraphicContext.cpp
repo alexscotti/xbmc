@@ -718,11 +718,12 @@ void CGraphicContext::GetGUIScaling(const RESOLUTION_INFO &res, float &scaleX, f
     fToHeight *= fZoom + 1.0f;
 
     // Symphony: a video processor after the box shows part of the frame only
-    // (SymphonyVisible.h): the GUI goes inside that part, its shape kept.
+    // (SymphonyVisible.h): the GUI goes inside that part, its shape kept. A
+    // window laid out wider for the part (fLayoutWiden) keeps that shape.
     const SYMPHONY::VisibleArea visible = SYMPHONY::GetVisibleArea();
-    if (!visible.Whole())
+    if (!visible.Whole() || res.fLayoutWiden != 1.0f)
     {
-      float x = fToPosX, y = fToPosY, w = fToWidth, h = fToHeight;
+      float x = fToPosX, y = fToPosY, w = fToWidth * res.fLayoutWiden, h = fToHeight;
       SYMPHONY::FitInto(x, y, w, h, visible.x * info.iWidth, visible.y * info.iHeight,
                         visible.width * info.iWidth, visible.height * info.iHeight);
       fToPosX = x;

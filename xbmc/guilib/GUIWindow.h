@@ -151,6 +151,19 @@ public:
   bool IsCustom() const { return m_custom; }
 
   /*!
+   * \brief Symphony: whether the window is loaded with a layout for another
+   *        visible part of the frame than the one now (windowing/SymphonyVisible.h)
+   */
+  bool LayoutOutdated() const;
+
+  /*!
+   * \brief Symphony: load an open window again for the part of the frame seen now
+   *
+   * Only for a window that is all skin: what code has put in its controls is lost.
+   */
+  void Relayout();
+
+  /*!
    \brief Mark this window as custom window
    \param custom true if this window is a custom window, false if not
    */
@@ -292,6 +305,10 @@ protected:
   int m_menuControlID;
   int m_menuLastFocusedControlID;
   bool m_custom;
+
+  // Symphony: LayoutWiden() when the window was loaded; 0 for a window that is
+  // not laid out by it (an add-on's own file)
+  float m_layoutWiden{0.0f};
 
 private:
   std::map<std::string, CVariant, icompare> m_mapProperties;

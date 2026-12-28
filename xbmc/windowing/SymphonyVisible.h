@@ -64,6 +64,24 @@ VisibleArea ParseVisibleArea(const char* text);
 VisibleArea GetVisibleArea();
 
 /*!
+ * \brief How many times wider than the skin's own shape a window is laid out
+ *
+ * A band shorter than the frame but as wide holds a skin of the frame's shape
+ * only when that is shrunk both ways, which leaves the band's sides empty. The
+ * window is laid out as wide as the band instead (a 16:9 skin of 1920 is laid
+ * out at about 2580 in a 2.39 band), as skins are for a 21:9 display: what is
+ * anchored to a side or sized in percent follows, and nothing is stretched.
+ * Never narrower than the skin (1), and at most LAYOUT_WIDEN_MAX.
+ */
+constexpr float LAYOUT_WIDEN_MAX = 2.25f; // a 4:1 band of a 16:9 frame
+float LayoutWidenFor(const VisibleArea& area);
+
+/*!
+ * \brief LayoutWidenFor the area seen now
+ */
+float LayoutWiden();
+
+/*!
  * \brief A rectangle moved, and shrunk when it must be, to lie inside another
  * \param x,y,w,h the rectangle (in and out); shrunk on both sides alike
  * \param ax,ay,aw,ah the area

@@ -152,6 +152,18 @@ VisibleArea GetVisibleArea()
   return area;
 }
 
+float LayoutWidenFor(const VisibleArea& area)
+{
+  if (area.width <= 0.0f || area.height <= 0.0f)
+    return 1.0f;
+  return std::clamp(area.width / area.height, 1.0f, LAYOUT_WIDEN_MAX);
+}
+
+float LayoutWiden()
+{
+  return LayoutWidenFor(GetVisibleArea());
+}
+
 void FitInto(float& x, float& y, float& w, float& h, float ax, float ay, float aw, float ah)
 {
   if (w <= 0.0f || h <= 0.0f || aw <= 0.0f || ah <= 0.0f)

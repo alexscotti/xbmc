@@ -30,6 +30,7 @@
 #include "utils/Variant.h"
 #include "utils/XMLUtils.h"
 #include "utils/log.h"
+#include "windowing/SymphonyVisible.h"
 #include "windowing/WinSystem.h"
 
 #include <mutex>
@@ -106,6 +107,13 @@ bool CGUIWindow::Load(const std::string& strFileName, bool bContainsPath)
     StringUtils::ToLower(strFileNameLower);
     strLowerPath = skin->GetSkinPath(strFileNameLower, &m_coordsRes);
     strPath = skin->GetSkinPath(strFileName, &m_coordsRes);
+
+    // Symphony: as wide as the part of the frame that is seen
+    m_layoutWiden = SYMPHONY::LayoutWiden();
+    const int skinWidth = m_coordsRes.iWidth;
+    m_coordsRes.iWidth = static_cast<int>(static_cast<float>(skinWidth) * m_layoutWiden);
+    m_coordsRes.fLayoutWiden =
+        static_cast<float>(m_coordsRes.iWidth) / static_cast<float>(skinWidth);
   }
 
   bool ret = LoadXML(strPath, strLowerPath);
@@ -761,7 +769,20 @@ bool CGUIWindow::OnMessage(CGUIMessage& message)
 
 bool CGUIWindow::NeedLoad() const
 {
-  return !m_windowLoaded || CServiceBroker::GetGUI()->GetInfoManager().ConditionsChangedValues(m_xmlIncludeConditions);
+  return !m_windowLoaded || LayoutOutdated() ||
+         CServiceBroker::GetGUI()->GetInfoManager().ConditionsChangedValues(m_xmlIncludeConditions);
+}
+
+bool CGUIWindow::LayoutOutdated() const
+{
+  return m_windowLoaded && m_layoutWiden != 0.0f && m_layoutWiden != SYMPHONY::LayoutWiden();
+}
+
+void CGUIWindow::Relayout()
+{
+  AllocResources(true);
+  SetInitialVisibility();
+  MarkDirtyRegion();
 }
 
 void CGUIWindow::AllocResources(bool forceLoad /*= false */)

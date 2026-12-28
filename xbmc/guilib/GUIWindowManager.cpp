@@ -568,6 +568,20 @@ bool CGUIWindowManager::SendMessage(CGUIMessage& message)
 
     // make copy of vector as OnMessage may modify m_activeDialogs (e.g., via DeInit)
     auto activeDialogs = m_activeDialogs;
+
+    // Symphony: the part of the frame that is seen may have changed. A window is
+    // laid out for it when it opens; the playback overlays that are up now are
+    // laid out again here. They are all skin; any other open window keeps its
+    // layout (fitted into the new part) until it is opened again.
+    if (message.GetParam1() == GUI_MSG_WINDOW_RESIZE)
+    {
+      for (const auto& dialog : activeDialogs)
+      {
+        if ((dialog->IsCustom() || dialog->GetID() == WINDOW_DIALOG_SEEK_BAR) &&
+            dialog->LayoutOutdated())
+          dialog->Relayout();
+      }
+    }
     for (auto it = activeDialogs.rbegin(); it != activeDialogs.rend(); ++it)
     {
       (*it)->OnMessage(message);

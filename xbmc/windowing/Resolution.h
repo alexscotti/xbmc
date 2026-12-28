@@ -101,6 +101,10 @@ struct RESOLUTION_INFO
   //!< Refresh rate
   float fRefreshRate;
 
+  //!< Symphony: a skin window's coordinates only: how many times wider than the skin's own
+  //!< resolution the window was laid out (windowing/SymphonyVisible.h); iWidth includes it
+  float fLayoutWiden{1.0f};
+
   //!< Resolution mode description
   std::string strMode;
 
