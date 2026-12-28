@@ -300,6 +300,16 @@ private:
   CCriticalSection m_critSection;
   std::vector<IMsgTargetCallback*> m_vecMsgTargets;
 
+  /*!
+   * \brief Symphony: open the active window again when it is laid out for another
+   *        visible part of the frame than the one now (windowing/SymphonyVisible.h)
+   *
+   * As coming back to it does, its focus kept. Not while a film, a slideshow or
+   * the screensaver is up, nor under a modal dialog: it waits for those to end.
+   */
+  void ReopenForLayout();
+  bool m_layoutChanged{false};
+
   int  m_iNested;
   bool m_initialized;
   mutable bool m_touchGestureActive{false};

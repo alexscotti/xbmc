@@ -571,10 +571,12 @@ bool CGUIWindowManager::SendMessage(CGUIMessage& message)
 
     // Symphony: the part of the frame that is seen may have changed. A window is
     // laid out for it when it opens; the playback overlays that are up now are
-    // laid out again here. They are all skin; any other open window keeps its
-    // layout (fitted into the new part) until it is opened again.
+    // laid out again here (they are all skin), the active window by
+    // ReopenForLayout. Any other open dialog keeps its layout, fitted into the
+    // new part, until it is opened again.
     if (message.GetParam1() == GUI_MSG_WINDOW_RESIZE)
     {
+      m_layoutChanged = true;
       for (const auto& dialog : activeDialogs)
       {
         if ((dialog->IsCustom() || dialog->GetID() == WINDOW_DIALOG_SEEK_BAR) &&
@@ -1531,6 +1533,43 @@ void CGUIWindowManager::AfterRender()
   // video when the GUI has no dirty regions, which would freeze the value.
 }
 
+void CGUIWindowManager::ReopenForLayout()
+{
+  const int id = GetActiveWindow();
+  CGUIWindow* window = GetWindow(id);
+  if (!window || HasModalDialog(false))
+    return;
+
+  switch (id)
+  {
+    case WINDOW_FULLSCREEN_VIDEO:
+    case WINDOW_FULLSCREEN_GAME:
+    case WINDOW_VISUALISATION:
+    case WINDOW_SLIDESHOW:
+    case WINDOW_SCREENSAVER:
+    case WINDOW_SCREEN_CALIBRATION:
+      return;
+    default:
+      break;
+  }
+
+  m_layoutChanged = false;
+  if (!window->LayoutOutdated())
+    return;
+
+  CLog::Log(LOGDEBUG, "CGUIWindowManager: window {} opened again for the visible area", id);
+  const int focused = window->GetFocusedControlID();
+  CGUIMessage deinit(GUI_MSG_WINDOW_DEINIT, 0, 0, id);
+  window->OnMessage(deinit);
+  CGUIMessage init(GUI_MSG_WINDOW_INIT, 0, 0, WINDOW_INVALID, id);
+  window->OnMessage(init);
+  if (focused > 0 && window->HasSaveLastControl())
+  {
+    CGUIMessage focus(GUI_MSG_SETFOCUS, id, focused, 0);
+    window->OnMessage(focus);
+  }
+}
+
 void CGUIWindowManager::FrameMove()
 {
   assert(CServiceBroker::GetAppMessenger()->IsProcessThread());
@@ -1545,6 +1584,9 @@ void CGUIWindowManager::FrameMove()
       window->FreeResources(true);
     }
     m_deleteWindows.clear();
+
+    if (m_layoutChanged)
+      ReopenForLayout();
   }
 
   CGUIWindow* pWindow = GetWindow(GetActiveWindow());
