@@ -18,6 +18,7 @@
 #include "utils/MVCOffsetMetadata.h"
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 #include <atomic>
@@ -160,6 +161,17 @@ protected:
   // MVC: avoid frame_num wrap-arounds in the MVC firmware
   std::unique_ptr<CMVCFrameNumRewriter> m_frameNumRewriter;
   std::vector<uint8_t> m_frameNumBuffer;
+  bool m_frameNumRewritten{false}; // m_frameNumBuffer replaces the packet's data
+  // the packet m_frameNumBuffer was made from, until the decoder accepts it
+  struct FrameNumPacket
+  {
+    const uint8_t* data;
+    int size;
+    double dts;
+    double pts;
+    bool operator==(const FrameNumPacket&) const = default;
+  };
+  std::optional<FrameNumPacket> m_frameNumPending;
   std::unique_ptr<CMVCOffsetMetadata> m_mvcOffsets;
   int m_subtitlePlane{CMVCOffsetMetadata::NO_PLANE};
 private:

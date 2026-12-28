@@ -1264,8 +1264,20 @@ bool CDVDVideoCodecAmlogic::AddData(const DemuxPacket &packet)
       m_subtitlePlane = packet.subtitlePlane;
     }
 
-    if (m_frameNumRewriter &&
-        m_frameNumRewriter->ProcessAnnexB(pData, iSize, m_frameNumBuffer))
+    // A packet the decoder refused is fed again, and must be the same bytes: the
+    // rewriter has moved on, and would send the picture it turned into an IDR as an
+    // ordinary one with frame_num restarted.
+    if (m_frameNumRewriter)
+    {
+      const FrameNumPacket key{packet.pData, packet.iSize, packet.dts, packet.pts};
+      if (!m_frameNumPending || !(key == *m_frameNumPending))
+      {
+        m_frameNumRewritten = m_frameNumRewriter->ProcessAnnexB(pData, iSize, m_frameNumBuffer);
+        m_frameNumPending = key;
+      }
+    }
+
+    if (m_frameNumRewriter && m_frameNumRewritten)
     {
       if (m_frameNumBuffer.empty())
       {
@@ -1273,6 +1285,7 @@ bool CDVDVideoCodecAmlogic::AddData(const DemuxPacket &packet)
         if (m_mvcOffsets)
           m_mvcOffsets->Commit(m_hints.ptsinvalid ? DVD_NOPTS_VALUE : packet.pts);
 
+        m_frameNumPending.reset();
         m_pendingMeta = m_streamMeta;
         return true;
       }
@@ -1430,6 +1443,8 @@ bool CDVDVideoCodecAmlogic::AddData(const DemuxPacket &packet)
 
   if (data_added && packet.pData)
   {
+    m_frameNumPending.reset();
+
     // the pts the picture comes out with; the same as packet.pts for MVC
     if (m_mvcOffsets)
       m_mvcOffsets->Commit(m_hints.ptsinvalid ? DVD_NOPTS_VALUE : mergedPts);
@@ -1569,6 +1584,7 @@ void CDVDVideoCodecAmlogic::Reset(void)
   m_has_keyframe = false;
   if (m_frameNumRewriter)
     m_frameNumRewriter->ResetState();
+  m_frameNumPending.reset();
   if (m_mvcOffsets)
     m_mvcOffsets->Reset();
   m_metadataSequencer.Reset();
@@ -1643,6 +1659,12 @@ void CDVDVideoCodecAmlogic::Reopen(void)
 
   m_mpeg2_sequence_pts = 0;
   m_has_keyframe = false;
+  // the new decoder starts without references
+  if (m_frameNumRewriter)
+    m_frameNumRewriter->ResetState();
+  m_frameNumPending.reset();
+  if (m_mvcOffsets)
+    m_mvcOffsets->Reset();
   if (m_bitstream)
   {
     switch(m_hints.codec)
