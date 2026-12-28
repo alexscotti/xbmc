@@ -810,9 +810,9 @@ void CAMLDRMUtils::apply_dv_wire_format()
 // 4:4:4 (or 4:2:2 before 4:2:0 at 2160p50/60). A Colour subsampling the user
 // forced wins, and Dolby Vision keeps its tunnel format (the kernel forces it).
 // The chroma formatter is told to repeat rather than interpolate
-// (common_drivers 9017, chroma_passthrough), so the link's own 4:2:2 / 4:2:0
-// conversion - an average of each pixel (and line) pair - returns the source
-// samples. Values: linux/hdmi.h enum hdmi_colorspace.
+// (common_drivers 9017, chroma_passthrough) and the link's own 4:2:2 / 4:2:0
+// conversion to take one pixel of each pair (9026, chroma_dnsmp_h), so the
+// sink gets the source's samples. Values: linux/hdmi.h enum hdmi_colorspace.
 bool CAMLDRMUtils::source_direct_wire(const std::string& mode, unsigned int& cs,
                                       unsigned int& bd) const
 {
@@ -824,6 +824,14 @@ static void set_chroma_passthrough(unsigned int value)
   CSysfsPath param{"/sys/module/aml_media/parameters/chroma_passthrough"};
   if (param.Exists())
     param.Set(std::to_string(value));
+  // The link's 4:2:2 / 4:2:0 conversion then takes pixel 0 of each pair
+  // (common_drivers 9026, chroma_dnsmp_h): the chip's "average" is not the
+  // mean of two equal samples - chroma columns alternating 400 / 624 reached
+  // a capture as 456 / 568, and as 400 / 624 with pixel 0 (AM9 Pro, 4:2:2
+  // 12-bit). 2 is the chip's own setting.
+  CSysfsPath dnsmp{"/sys/module/aml_media/parameters/chroma_dnsmp_h"};
+  if (dnsmp.Exists())
+    dnsmp.Set(std::to_string((value & 1) ? 0 : 2));
 }
 
 void CAMLDRMUtils::add_source_direct_wire(const std::string& mode, drmModeAtomicReqPtr req)
