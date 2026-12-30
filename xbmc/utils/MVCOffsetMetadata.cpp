@@ -208,10 +208,42 @@ int CMVCOffsetMetadata::GetDepth(double pts, int plane)
   if (plane >= g.sequences || g.frames == 0)
     return 0;
 
-  const auto rank = std::count_if(g.pts.begin(), g.pts.end(),
+  return g.offsets[static_cast<size_t>(plane) * g.frames + FrameIndex(g, pts)];
+}
+
+int CMVCOffsetMetadata::GetNearestDepthAhead(double pts, int plane) const
+{
+  if (plane < 0 || m_gops.empty() || m_gops.front().frames == 0)
+    return 0;
+
+  std::optional<int> nearest;
+  int first = FrameIndex(m_gops.front(), pts);
+  int left = PICTURES_AHEAD;
+  for (const Gop& g : m_gops)
+  {
+    if (plane >= g.sequences)
+      break;
+
+    for (int i = first; i < g.frames && left > 0; i++, left--)
+    {
+      const int depth = g.offsets[static_cast<size_t>(plane) * g.frames + i];
+      nearest = std::max(nearest.value_or(depth), depth);
+    }
+
+    if (left == 0)
+      break;
+
+    first = 0;
+  }
+
+  return nearest.value_or(0);
+}
+
+int CMVCOffsetMetadata::FrameIndex(const Gop& gop, double pts)
+{
+  const auto rank = std::count_if(gop.pts.begin(), gop.pts.end(),
                                   [pts](double p) { return p < pts - PTS_TOLERANCE; });
-  const int frame = std::min(static_cast<int>(rank), g.frames - 1);
-  return g.offsets[static_cast<size_t>(plane) * g.frames + frame];
+  return std::min(static_cast<int>(rank), gop.frames - 1);
 }
 
 void CMVCOffsetMetadata::Reset()

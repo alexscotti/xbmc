@@ -1078,10 +1078,23 @@ void CVideoPlayerVideo::ProcessOverlays(const VideoPicture* pSource, double pts)
       }
     }
 
+    // the disc can move the depth from picture to picture under one subtitle
+    const bool holdDepth =
+        !overlays.empty() && CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
+                                 CSettings::SETTING_SUBTITLES_FIXEDDEPTH);
     for(it = overlays.begin(); it != overlays.end(); ++it)
     {
       double pts2 = (*it)->bForced ? pts : pts - m_iSubtitleDelay;
-      m_renderManager.AddOverlay(*it, pts2, pSource->m_3dSubtitleDepth);
+      int depth = pSource->m_3dSubtitleDepth;
+      if (holdDepth)
+      {
+        if (!(*it)->m_heldDepth)
+          (*it)->m_heldDepth = pSource->m_3dSubtitleDepthAhead;
+        depth = *(*it)->m_heldDepth;
+      }
+      else
+        (*it)->m_heldDepth.reset();
+      m_renderManager.AddOverlay(*it, pts2, depth);
     }
   }
 }

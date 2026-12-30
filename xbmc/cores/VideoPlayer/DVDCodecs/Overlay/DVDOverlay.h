@@ -9,6 +9,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -142,6 +143,8 @@ public:
   bool m_presentLatest;
   unsigned long m_textureid;
   DVDOverlayStereoView m_stereoView;
+  // MVC 3D with subtitles.fixeddepth: the depth this subtitle came up at
+  std::optional<int> m_heldDepth;
 
 protected:
   DVDOverlayType m_type;

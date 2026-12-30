@@ -61,6 +61,7 @@ public:
   std::string stereoMode;
 
   int m_3dSubtitleDepth;
+  int m_3dSubtitleDepthAhead{0}; // the nearest of it and the next second's
 
   int8_t* qp_table;                //< Quantization parameters, primarily used by filters
   int qstride;

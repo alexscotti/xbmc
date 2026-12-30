@@ -1751,10 +1751,15 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecAmlogic::GetPicture(VideoPicture* pVideoP
       pVideoPicture->videoBuffer->Release();
     pVideoPicture->videoBuffer = nullptr;
     pVideoPicture->SetParams(m_videobuffer);
-    pVideoPicture->m_3dSubtitleDepth =
-        m_mvcOffsets ? m_mvcOffsets->GetDepth(static_cast<double>(m_Codec->GetOMXPts()),
-                                              m_subtitlePlane)
-                     : 0;
+    pVideoPicture->m_3dSubtitleDepth = 0;
+    pVideoPicture->m_3dSubtitleDepthAhead = 0;
+    if (m_mvcOffsets)
+    {
+      const double pts = static_cast<double>(m_Codec->GetOMXPts());
+      pVideoPicture->m_3dSubtitleDepth = m_mvcOffsets->GetDepth(pts, m_subtitlePlane);
+      pVideoPicture->m_3dSubtitleDepthAhead =
+          m_mvcOffsets->GetNearestDepthAhead(pts, m_subtitlePlane);
+    }
 
     if (!m_dropRanges.empty() && pVideoPicture->pts != DVD_NOPTS_VALUE)
     {

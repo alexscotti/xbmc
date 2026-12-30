@@ -934,6 +934,16 @@ msgctxt "#14460"
 msgid "When this box's HDMI output goes into a SymphonyVP video processor, the box finds it by itself. While it does, every video is sent the way the processor asks (its own resolution and frame rate, no conversion between SDR, HDR and Dolby Vision, the Dolby Vision kind the processor reads), and subtitles and the on-screen menus are kept on the part of the picture the processor puts on the screen. Your own settings are put back when the box no longer feeds a processor. Off: the box sends what its settings say and draws on the whole frame."
 msgstr ""
 
+#: system/settings/settings.xml
+msgctxt "#14461"
+msgid "Keep each 3D subtitle at one depth"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#14462"
+msgid "A 3D Blu-ray gives its subtitles a depth, and some films change it while a subtitle is on the screen, which can look like small sideways steps. On: a subtitle stays at the depth it comes up with. Something in the film that moves closer to you while it is up can then look nearer than the subtitle. Off: subtitles follow the disc picture by picture."
+msgstr ""
+
 #: xbmc/music/MusicDatabase.cpp
 msgctxt "#181"
 msgid "Select album"
