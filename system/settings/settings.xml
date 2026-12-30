@@ -988,7 +988,7 @@
         </setting>
         <setting id="subtitles.fixeddepth" type="boolean" label="14461" help="14462">
           <level>2</level>
-          <default>false</default>
+          <default>true</default>
           <control type="toggle" />
         </setting>
         <setting id="subtitles.charset" type="string" label="735" help="36189">
