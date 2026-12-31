@@ -816,7 +816,20 @@ void CAMLDRMUtils::apply_dv_wire_format()
 bool CAMLDRMUtils::source_direct_wire(const std::string& mode, unsigned int& cs,
                                       unsigned int& bd) const
 {
-  return aml_source_direct_format(mode, cs, bd);
+  return aml_source_direct_format(mode, m_framePacked, cs, bd);
+}
+
+// chroma_passthrough for a colour space of source_direct_wire: 4:2:0 repeats
+// both ways, 4:2:2 across, and 4:4:4 (3D into a SymphonyVP) is interpolated, as
+// the link then carries every sample.
+static unsigned int chroma_passthrough_for(unsigned int cs)
+{
+  return cs == 3 ? 3 : cs == 2 ? 0 : 1;
+}
+
+static const char* wire_name(unsigned int cs)
+{
+  return cs == 3 ? "YUV420" : cs == 2 ? "YUV444" : "YUV422";
 }
 
 static void set_chroma_passthrough(unsigned int value)
@@ -836,17 +849,16 @@ static void set_chroma_passthrough(unsigned int value)
 
 void CAMLDRMUtils::add_source_direct_wire(const std::string& mode, drmModeAtomicReqPtr req)
 {
-  constexpr unsigned int HDMI_CS_YUV420 = 3;
   constexpr unsigned int HDMI_CS_RESERVED6 = 6;
   unsigned int cs = 0;
   unsigned int bd = 0;
   if (source_direct_wire(mode, cs, bd))
   {
     CLog::Log(LOGINFO, "CAMLDRMUtils::{} - source direct: {} as {} {}-bit", __FUNCTION__, mode,
-              cs == HDMI_CS_YUV420 ? "YUV420" : "YUV422", bd);
+              wire_name(cs), bd);
     set_drmProp(m_connector->connector_id, "color_space", DRM_MODE_OBJECT_CONNECTOR, cs, req);
     set_drmProp(m_connector->connector_id, "color_depth", DRM_MODE_OBJECT_CONNECTOR, bd, req);
-    set_chroma_passthrough(cs == HDMI_CS_YUV420 ? 3 : 1);
+    set_chroma_passthrough(chroma_passthrough_for(cs));
     m_wireSourceDirect = true;
   }
   else
@@ -867,7 +879,6 @@ void CAMLDRMUtils::add_source_direct_wire(const std::string& mode, drmModeAtomic
 // and only when the link is not carrying it already (each commit re-trains).
 void CAMLDRMUtils::apply_source_direct_wire(const std::string& mode)
 {
-  constexpr unsigned int HDMI_CS_YUV420 = 3;
   unsigned int cs = 0;
   unsigned int bd = 0;
   const bool wanted = source_direct_wire(mode, cs, bd);
@@ -877,10 +888,10 @@ void CAMLDRMUtils::apply_source_direct_wire(const std::string& mode)
   {
     CSysfsPath config{"/sys/class/amhdmitx/amhdmitx0/config"};
     const std::string cfg = config.Exists() ? config.Get<std::string>().value_or("") : "";
-    const std::string want = cs == HDMI_CS_YUV420 ? "Colourspace: YUV420" : "Colourspace: YUV422";
+    const std::string want = std::string("Colourspace: ") + wire_name(cs);
     if (cfg.find(want) != std::string::npos)
     {
-      set_chroma_passthrough(cs == HDMI_CS_YUV420 ? 3 : 1);
+      set_chroma_passthrough(chroma_passthrough_for(cs));
       m_wireSourceDirect = true;
       return;
     }
@@ -1152,6 +1163,7 @@ bool CAMLDRMUtils::aml_set_drmDevice_active(std::string mode, int fractional_rat
 {
   std::unique_lock<CCriticalSection> lock(m_drmSection);
   bool ret = false;
+  m_framePacked = stereo_mode == RenderStereoMode::HARDWAREBASED;
   drmModeModeInfoPtr drmDevicemode = NULL;
   drmModeModeInfo syntheticMode = {};
 

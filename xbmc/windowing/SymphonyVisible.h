@@ -33,6 +33,13 @@ constexpr const char* VISIBLE_PATH = "/run/symphony-vp/visible";
 constexpr const char* PAIRED_PATH = "/run/symphony-vp/paired";
 constexpr const char* PAIRED_PROPERTY = "SymphonyVP";
 
+/*!
+ * \brief Does this box feed a processor now (PAIRED_PATH is there)?
+ *
+ * Not while the setting videoplayer.symphonyvp is off.
+ */
+bool Paired();
+
 struct VisibleArea
 {
   float x{0.0f};

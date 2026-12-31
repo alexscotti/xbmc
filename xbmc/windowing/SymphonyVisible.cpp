@@ -26,6 +26,7 @@
 #include <string>
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace SYMPHONY
 {
@@ -82,6 +83,14 @@ VisibleArea ReadFile()
   return ParseVisibleArea(text);
 }
 } // namespace
+
+bool Paired()
+{
+  const auto settingsComponent = CServiceBroker::GetSettingsComponent();
+  const auto settings = settingsComponent ? settingsComponent->GetSettings() : nullptr;
+  return (!settings || settings->GetBool(CSettings::SETTING_VIDEOPLAYER_SYMPHONYVP)) &&
+         access(PAIRED_PATH, F_OK) == 0;
+}
 
 VisibleArea ParseVisibleArea(const char* text)
 {

@@ -155,6 +155,8 @@ private:
   // The last commit forced the colour space for Source direct, so turning it
   // off (or a mode it cannot have) hands the decision back to the kernel.
   bool m_wireSourceDirect{false};
+  // The mode set last goes out as frame packed 3D (source_direct_wire)
+  bool m_framePacked{false};
   // aml_set_drmDevice_active committed a mode (false: the mode was already set)
   bool m_modeCommitted{false};
   int m_width;

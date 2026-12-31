@@ -26,6 +26,7 @@
 #include "dialogs/GUIDialogKaiToast.h"
 #include "resources/LocalizeStrings.h"
 #include "resources/ResourcesComponent.h"
+#include "windowing/SymphonyVisible.h"
 #include "windowing/amlogic/WinSystemAmlogic.h"
 #include "windowing/WinSystem.h"
 
@@ -661,9 +662,19 @@ static void aml_dv_publish_follow_source_mode(bool dvEnabled)
 // The rule (see CAMLDRMUtils::source_direct_wire): YCbCr 4:2:0 where HDMI
 // defines it - 2160p above 30Hz, hdmitx_mode_validate_y420_vic - and the sink
 // lists it; else 4:2:2 12-bit. Values: linux/hdmi.h enum hdmi_colorspace.
-bool aml_source_direct_format(const std::string& mode, unsigned int& cs, unsigned int& bd)
+//
+// Frame packed 3D into a SymphonyVP goes out as 4:4:4 8-bit (3D is 8-bit): the
+// processor's receiver leaves the chroma of a frame packed 4:2:2 signal
+// unsplit, Cb = Cr, a red and purple picture. The processor takes 4:2:2 out of
+// its EDID when that happens, but a device in between with an EDID of its own
+// keeps that from getting here.
+bool aml_source_direct_format(const std::string& mode,
+                              bool frame_packed,
+                              unsigned int& cs,
+                              unsigned int& bd)
 {
   constexpr unsigned int HDMI_CS_YUV422 = 1;
+  constexpr unsigned int HDMI_CS_YUV444 = 2;
   constexpr unsigned int HDMI_CS_YUV420 = 3;
   const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
   // Source direct's colour rule applies with Source direct on and Colour
@@ -695,6 +706,12 @@ bool aml_source_direct_format(const std::string& mode, unsigned int& cs, unsigne
 
   CSysfsPath dcCap{"/sys/class/amhdmitx/amhdmitx0/dc_cap"};
   const std::string caps = dcCap.Exists() ? dcCap.Get<std::string>().value_or("") : "";
+  if (frame_packed && caps.find("444,8bit") != std::string::npos && SYMPHONY::Paired())
+  {
+    cs = HDMI_CS_YUV444;
+    bd = 8;
+    return true;
+  }
   if (!interlaced && height >= 2160 && rate > 30 && caps.find("420,") != std::string::npos)
   {
     cs = HDMI_CS_YUV420;
@@ -723,13 +740,20 @@ bool aml_source_direct_wire_mismatch()
   StringUtils::Trim(mode);
   unsigned int cs = 0;
   unsigned int bd = 0;
-  if (mode.empty() || !aml_source_direct_format(mode, cs, bd))
+  // as the transmitter has it: the kernel's number for frame packing is Kodi's
+  CSysfsPath stereo{"/sys/class/amhdmitx/amhdmitx0/stereo_mode"};
+  const bool frame_packed =
+      stereo.Exists() &&
+      stereo.Get<int>().value_or(0) == static_cast<int>(RenderStereoMode::HARDWAREBASED);
+  if (mode.empty() || !aml_source_direct_format(mode, frame_packed, cs, bd))
     return false;
   CSysfsPath config{"/sys/class/amhdmitx/amhdmitx0/config"};
   if (!config.Exists())
     return false;
   const std::string cfg = config.Get<std::string>().value_or("");
-  const char* want = cs == 3 ? "Colourspace: YUV420" : "Colourspace: YUV422";
+  const char* want = cs == 3   ? "Colourspace: YUV420"
+                     : cs == 2 ? "Colourspace: YUV444"
+                               : "Colourspace: YUV422";
   if (cfg.find(want) != std::string::npos)
     return false;
   CLog::Log(LOGINFO, "aml_source_direct_wire_mismatch: {} should be {} - the link is not",

@@ -152,7 +152,12 @@ bool aml_dv_wire_format_mismatch();
 // coreelec.amlogic.forcecs: 1-4 force RGB / 4:2:0 / 4:2:2 / 4:4:4; this one
 // applies Source direct's colour rule without Source direct.
 constexpr int AML_FORCE_CS_SOURCE_DIRECT = 5;
-bool aml_source_direct_format(const std::string& mode, unsigned int& cs, unsigned int& bd);
+// frame_packed: the mode goes out as frame packed 3D, which a SymphonyVP this
+// box feeds gets as 4:4:4 (its receiver cannot read 4:2:2 there).
+bool aml_source_direct_format(const std::string& mode,
+                              bool frame_packed,
+                              unsigned int& cs,
+                              unsigned int& bd);
 bool aml_source_direct_wire_mismatch();
 // videoplayer.scalingfilter -> the SAFA post-scaler's tables (common_drivers
 // 9020, safa_scaler_filter), applied at once. A kernel without the parameter
