@@ -241,6 +241,8 @@ void CVideoPlayerVideo::OpenStream(CDVDStreamInfo& hint, std::unique_ptr<CDVDVid
   m_hints = hint;
   m_stalled = m_messageQueue.GetPacketCount(CDVDMsg::DEMUXER_PACKET) == 0;
   m_rewindStalled = false;
+  // a flush queued for the stream that was just closed went with its queue
+  m_flushesPending = 0;
   m_packets.clear();
   m_syncState = IDVDStreamPlayer::SYNC_STARTING;
   m_renderManager.ShowVideo(false);
@@ -579,7 +581,12 @@ void CVideoPlayerVideo::Process()
       }
 
       m_renderManager.DiscardBuffer();
-      FlushMessages();
+      // The queue is not emptied here: Flush() did that when it sent this
+      // message, and what has been queued since is the stream after the seek.
+
+      // Last: only now does a stall report describe the new position.
+      if (m_flushesPending > 0)
+        --m_flushesPending;
     }
     else if (pMsg->IsType(CDVDMsg::PLAYER_SETSPEED))
     {
@@ -997,6 +1004,20 @@ void CVideoPlayerVideo::Flush(bool sync)
       m_pVideoCodec->Abort();
   }
 
+  // Counted until the video thread has handled it. Until then m_rewindStalled
+  // still speaks of the position before the seek: the player read it as a stall
+  // at the new one and sent the same catch-up seek again on every pass of its
+  // loop - 2 to 50 seeks and decoder resets for one step of a rewind.
+  ++m_flushesPending;
+
+  // Empty the queue here, on the caller's thread, not when the video thread
+  // gets to the message. The caller is the one thread that queues packets, so
+  // everything in the queue now is from before the seek and everything after
+  // this call is from after it. The video thread reaches the message only
+  // once its codec reset is through - some 45 ms on the Amlogic decoder - and
+  // emptying the queue then threw away the first packets after the seek, key
+  // frame included: decoding started 15 to 20 pictures into the group.
+  FlushMessages();
   SendMessage(std::make_shared<CDVDMsgBool>(CDVDMsg::GENERAL_FLUSH, sync), 1);
   m_bAbortOutput = true;
 }

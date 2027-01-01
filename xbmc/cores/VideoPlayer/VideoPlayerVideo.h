@@ -69,7 +69,9 @@ public:
   double GetSubtitleDelay() override { return m_iSubtitleDelay; }
   void SetSubtitleDelay(double delay) override { m_iSubtitleDelay = delay; }
   bool IsStalled() const override { return m_stalled; }
-  bool IsRewindStalled() const override { return m_rewindStalled; }
+  // Not while a flush waits: the flag then still describes the position the
+  // seek behind that flush has already left.
+  bool IsRewindStalled() const override { return m_rewindStalled && m_flushesPending == 0; }
   double GetCurrentPts() override;
   double GetOutputDelay() override; /* returns the expected delay, from that a packet is put in queue */
   std::string GetPlayerInfo() override;
@@ -139,6 +141,8 @@ protected:
   // tells "still finishing" from "done" by it)
   CDVDVideoCodec::VCReturn m_lastDecoderState = CDVDVideoCodec::VC_NONE;
   std::atomic_bool m_rewindStalled;
+  // GENERAL_FLUSH messages sent and not yet handled by the video thread
+  std::atomic<int> m_flushesPending{0};
   bool m_paused;
   /* diagnostics only: last keep-alive stamp already reported as expired, so
    * the expiry is logged once per composition instead of once per frame */

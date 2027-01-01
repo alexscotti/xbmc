@@ -3804,9 +3804,23 @@ void CVideoPlayer::HandlePlaySpeed()
       SetPlaySpeed(DVD_PLAYSPEED_NORMAL);
 
     }
+    // A rewind that has reached the start plays from there. Nothing ended it:
+    // the clock ran on below the start, the play time read minus ten seconds
+    // and counting, and the picture stood on the first frame until a key.
+    else if (m_playSpeed < 0 && m_State.timeMax > 0 && m_State.time <= m_State.timeMin)
+    {
+      CLog::Log(LOGDEBUG, "CVideoPlayer::Process - rewind reached the start, playing");
+      SetPlaySpeed(DVD_PLAYSPEED_NORMAL);
+    }
     else
     {
       bool check = true;
+
+      // A rewind shows one picture per seek: the decoder runs forwards from
+      // the key frame behind the clock, the picture at the clock is shown, and
+      // every one after it is later than what is on screen. The video player
+      // reports that as a stall, and nothing more can come of this position.
+      const bool rewindStalled = m_playSpeed < 0 && m_VideoPlayerVideo->IsRewindStalled();
 
       // only check if we have video
       if (m_CurrentVideo.id < 0 || m_CurrentVideo.syncState != IDVDStreamPlayer::SYNC_INSYNC)
@@ -3814,6 +3828,11 @@ void CVideoPlayer::HandlePlaySpeed()
       // video message queue either initiated or already seen eof
       else if (m_CurrentVideo.inited == false && m_playSpeed >= 0)
         check = false;
+      // a stalled rewind is checked at once: the tests below read the play
+      // state, which is refreshed five times a second, and held the next seek
+      // back by up to that long after every picture
+      else if (rewindStalled && m_VideoPlayerVideo->GetCurrentPts() != DVD_NOPTS_VALUE)
+        check = true;
       // don't check if time has not advanced since last check
       else if (m_SpeedState.lasttime == GetTime())
         check = false;
@@ -3847,20 +3866,36 @@ void CVideoPlayer::HandlePlaySpeed()
         CLog::Log(LOGDEBUG, LOGVIDEO, "CVideoPlayer::Process - ffd/rwd: lastpts:{:.3f} clock:{:.3f} lastseekpts:{:.3f} speed:{:d} error:{:.3f}",
           m_SpeedState.lastpts / 1000000.0, m_clock.GetClock() / 1000000.0, m_SpeedState.lastseekpts / 1000000.0, (int)m_playSpeed, error / 1000000.0);
 
-        if (std::abs(error) > DVD_MSEC_TO_TIME(1000))
+        // A stalled rewind seeks again now, not only once the clock is a whole
+        // second past the picture. At 1x reverse that wait alone was over a
+        // second of standing picture per step.
+        if (std::abs(error) > DVD_MSEC_TO_TIME(1000) || rewindStalled)
         {
           error  = (m_clock.GetClock() - m_SpeedState.lastseekpts) / 1000;
 
           // Not while a chapter seek waits: a seek queued behind it makes the
           // chapter seek give way (it runs only with no seek pending), and the
           // skip pressed during FF/RW would be lost.
-          if ((std::abs(error) > 1000 ||
-               (m_VideoPlayerVideo->IsRewindStalled() && std::abs(error) > 100)) &&
+          // (Forwards the stall flag is never set. It used to ask for the
+          // clock to be 100 ms from the last seek as well, which kept one seek
+          // from following another to the same place; the video player now
+          // withholds the flag until it has flushed for the last seek, and the
+          // 100 ms was up to that much standing picture per step.)
+          if ((std::abs(error) > 1000 || rewindStalled) &&
               m_messenger.GetPacketCount(CDVDMsg::PLAYER_SEEK_CHAPTER) == 0)
           {
             m_SpeedState.lastseekpts = m_clock.GetClock();
             int direction = (m_playSpeed > 0) ? 1 : -1;
-            double iTime = (m_clock.GetClock() + m_State.time_offset + 1000000.0 * direction) / 1000;
+            // How far past the clock to aim. Forwards, and in a fast rewind, a
+            // second. A slow rewind's clock covers less than that before the
+            // decoder is back at it, and a target a second behind often lands
+            // one key frame too far back - a second more of pictures decoded
+            // only to be dropped. A quarter second per 1x of speed, at most one.
+            double lead = 1000000.0;
+            if (m_playSpeed < 0)
+              lead = std::clamp(250000.0 * std::abs(m_playSpeed) / DVD_PLAYSPEED_NORMAL,
+                                250000.0, 1000000.0);
+            double iTime = (m_clock.GetClock() + m_State.time_offset + lead * direction) / 1000;
             CLog::Log(LOGDEBUG, LOGVIDEO, "CVideoPlayer::Process - Seeking to catch up, error was: {:.3f} time:{:.3f}", error / 1000.0, iTime/1000.0);
             CDVDMsgPlayerSeek::CMode mode;
             mode.time = iTime;
@@ -8003,8 +8038,20 @@ void CVideoPlayer::UpdatePlayState(double timeout)
         // run up to a queue depth ahead of the picture (review A13). Keep
         // the raw input-stream time only as fallback (DVD path, or no
         // usable dts/duration).
+        //
+        // Fast forward and rewind have no usable dts for a moment after
+        // every catch-up seek - the flush clears it until the next packet -
+        // and a BD-J film is "in menu" throughout (its graphics plane stays
+        // up), so each seek put the reader's position on the timeline until
+        // a packet arrived: at 1x reverse the play time read 1805.0, 1806.5,
+        // 1804.8, 1806.5, 1804.4 ... - forwards by a second or two after
+        // every picture (John Wick 3: 277 forward steps in 90 s of rewind at
+        // 1x, 2x and 8x, the largest 17 s). The offset of before the seek is still in the state
+        // copied above, so there the time computed from it stands.
+        const bool trickPlay =
+            m_playSpeed != DVD_PLAYSPEED_NORMAL && m_playSpeed != DVD_PLAYSPEED_PAUSE;
         if (!(m_pInputStream->IsStreamType(DVDSTREAM_TYPE_BLURAY) && pDisplayTime &&
-              pDisplayTime->GetTotalTime() > 0 && state.dts != DVD_NOPTS_VALUE))
+              pDisplayTime->GetTotalTime() > 0 && (state.dts != DVD_NOPTS_VALUE || trickPlay)))
           state.time = pDisplayTime->GetTime();
         state.isInMenu = true;
         if (!pMenu->CanSeek())
