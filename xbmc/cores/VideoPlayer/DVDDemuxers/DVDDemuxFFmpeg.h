@@ -220,6 +220,10 @@ protected:
   // the open started from, and re-anchor only on a timeline break
   bool m_dispAnchorFromOpen = false;
   double m_lastDispDts;
+  // the anchor a flush put aside: display time (ms) and the dts it belongs to
+  int m_flushedDisplayTime = 0;
+  double m_flushedDtsAtDisplayTime = 0.0;
+  bool m_flushedAnchorValid = false;
   bool m_seekToKeyFrame = false;
   double m_startTime = 0;
   std::vector<ChapterFFmpeg> m_chapters;

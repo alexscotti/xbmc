@@ -816,6 +816,7 @@ bool CDVDDemuxFFmpeg::Open(const std::shared_ptr<CDVDInputStream>& pInput, bool 
 
   m_displayTime = 0;
   m_dtsAtDisplayTime = DVD_NOPTS_VALUE;
+  m_flushedAnchorValid = false;
   m_dispAnchorFromOpen = true;
   m_lastDispDts = DVD_NOPTS_VALUE;
   m_startTime = 0;
@@ -891,6 +892,15 @@ void CDVDDemuxFFmpeg::Flush()
   m_pkt.result = -1;
   av_packet_unref(&m_pkt.pkt);
 
+  // The anchor is taken again after a flush, but the one in force is kept
+  // aside for it: see where the new one is taken. (A second flush before any
+  // packet leaves the first one's in place.)
+  if (m_dtsAtDisplayTime != DVD_NOPTS_VALUE)
+  {
+    m_flushedDisplayTime = m_displayTime;
+    m_flushedDtsAtDisplayTime = m_dtsAtDisplayTime;
+    m_flushedAnchorValid = true;
+  }
   m_displayTime = 0;
   m_dtsAtDisplayTime = DVD_NOPTS_VALUE;
   // after a flush (a seek) the reader is where the next packets come from
@@ -1418,7 +1428,30 @@ DemuxPacket* CDVDDemuxFFmpeg::ReadInternal(bool keep)
               const bool timelineBreak =
                   m_lastDispDts != DVD_NOPTS_VALUE &&
                   std::abs(pPacket->dts - m_lastDispDts) > DVD_SEC_TO_TIME(1.0);
-              if (m_dtsAtDisplayTime == DVD_NOPTS_VALUE || timelineBreak)
+              bool retake = m_dtsAtDisplayTime == DVD_NOPTS_VALUE || timelineBreak;
+              // A jump inside the same clip is no break of the mapping. After
+              // some seeks the packets of the place just left and of the new
+              // one come interleaved for a moment - each a jump of seconds,
+              // forwards then back - and the anchor was taken again at each,
+              // from a reader that is only near the packet (see the flush
+              // case below): the play time moved by up to 0.7 s, mid-rewind,
+              // forwards. Where the anchor in force puts this packet within
+              // 5 s of the reader it still holds. A playitem glued onto the
+              // running demuxer or a loop wrap that does change the mapping
+              // is off by that clip's place in the title.
+              if (timelineBreak && m_dtsAtDisplayTime != DVD_NOPTS_VALUE)
+              {
+                const int reader = inputStream->GetTime();
+                const int kept =
+                    m_displayTime + DVD_TIME_TO_MSEC(pPacket->dts - m_dtsAtDisplayTime);
+                retake = std::abs(kept - reader) >= 5000;
+                CLog::Log(LOGDEBUG,
+                          "CDVDDemuxFFmpeg::Read - display time: dts {:.3f} after {:.3f}, reader "
+                          "{} ms, the anchor gives {} ms: {}",
+                          pPacket->dts / DVD_TIME_BASE, m_lastDispDts / DVD_TIME_BASE, reader,
+                          kept, retake ? "taken again" : "kept");
+              }
+              if (retake)
               {
                 int anchor = inputStream->GetTime();
                 if (m_dispAnchorFromOpen && !timelineBreak)
@@ -1430,6 +1463,29 @@ DemuxPacket* CDVDDemuxFFmpeg::ReadInternal(bool keep)
                     anchor = openTime;
                 }
                 m_dispAnchorFromOpen = false;
+                // After a seek inside the same clip the old anchor still
+                // holds: a clip maps dts to title time one way throughout.
+                // The reader's time is only near the packet - it is the
+                // position of the last read, on the clip's entry-point grid -
+                // so each seek moved the mapping by some tenths of a second,
+                // and a rewind, which is a seek per picture, showed it as the
+                // play time stepping forwards again after each one. Keep the
+                // old anchor where it agrees with the reader to within 5 s:
+                // over 472 seeks in one clip the reader was 0.5 to 1.5 s from
+                // it most times and 4.0 s at the most. Another clip's mapping
+                // differs by that clip's place in the title and is taken fresh.
+                if (!timelineBreak && m_flushedAnchorValid)
+                {
+                  const int kept = m_flushedDisplayTime +
+                                   DVD_TIME_TO_MSEC(pPacket->dts - m_flushedDtsAtDisplayTime);
+                  CLog::Log(LOGDEBUG,
+                            "CDVDDemuxFFmpeg::Read - display time after a flush: reader {} ms, "
+                            "the anchor before it gives {} ms (dts {:.3f})",
+                            anchor, kept, pPacket->dts / DVD_TIME_BASE);
+                  if (std::abs(kept - anchor) < 5000)
+                    anchor = kept;
+                }
+                m_flushedAnchorValid = false;
                 m_displayTime = anchor;
                 m_dtsAtDisplayTime = pPacket->dts;
               }
