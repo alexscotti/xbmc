@@ -6,6 +6,8 @@
  *  See LICENSES/README.md for more information.
  */
 
+#include <chrono>
+
 #include "VideoSyncAML.h"
 #include "WinSystemAmlogicGLESContext.h"
 #include "cores/DataCacheCore.h"
@@ -14,6 +16,7 @@
 #include "ServiceBroker.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIWindowManager.h"
+#include "messaging/ApplicationMessenger.h"
 #include "rendering/gles/GuiCompositeShaderGLES.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
@@ -367,6 +370,40 @@ void CWinSystemAmlogicGLESContext::SetVSyncImpl(bool enable)
   }
 }
 
+// The link against the Dolby Vision form going out, looked at from the render
+// loop. The decoder makes this check as it takes frames (CAMLCodec::CheckDvWire),
+// so a paused film had none: a TV-led / player-led change made while paused
+// was followed by the kernel and not by the link, unless a hot-plug happened
+// to re-decide it (seen 2027-01-01: standard Dolby Vision's packet over the
+// 4:2:2 12-bit link until play went on). Here a link that has not fitted for
+// three looks a second apart (the decoder's own check has had its turn by
+// then) is re-trained the same way; then nothing for ten seconds.
+static void CheckDvWireWhileIdle()
+{
+  static std::chrono::steady_clock::time_point next;
+  static int misfits = 0;
+
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next)
+    return;
+  next = now + std::chrono::seconds(1);
+
+  if (!aml_dv_core_outputs_dv() || !aml_dv_wire_format_mismatch())
+  {
+    misfits = 0;
+    return;
+  }
+  if (++misfits < 3)
+    return;
+  misfits = 0;
+
+  const RESOLUTION res = CServiceBroker::GetWinSystem()->GetGfxContext().GetVideoResolution();
+  CLog::Log(LOGINFO, "CheckDvWireWhileIdle: the DV core outputs DV over a link that does not "
+            "fit it and no frame is being decoded - requesting a window update to re-train it");
+  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_SETVIDEORESOLUTION, res, 1);
+  next = now + std::chrono::seconds(10);
+}
+
 void CWinSystemAmlogicGLESContext::PresentRender(bool rendered, bool videoLayer)
 {
   if (IsHotplugPending() || !IsPresentationReady())
@@ -379,6 +416,7 @@ void CWinSystemAmlogicGLESContext::PresentRender(bool rendered, bool videoLayer)
     CServiceBroker::GetGUI()->GetWindowManager().MarkDirty();
 
   aml_dv_led_retry();
+  CheckDvWireWhileIdle();
 
   // Dolby Vision: is anything of ours over the film? A menu or the seek bar
   // (visible controls), a subtitle or another overlay (the player's GUI
