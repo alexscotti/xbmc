@@ -311,6 +311,16 @@ bool CRenderManager::HasVisibleOverlay() const
   return m_overlays.HasVisibleOverlay(source);
 }
 
+bool CRenderManager::HasOverlayPixels() const
+{
+  int source;
+  {
+    std::unique_lock lock(m_presentlock);
+    source = GuiSource();
+  }
+  return m_overlays.HasOverlayPixels(source);
+}
+
 bool CRenderManager::Configure()
 {
   // lock all interfaces

@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 #include <utility>
 
@@ -403,6 +404,62 @@ void CRenderer::Render(COverlay* o, int subtitleDepth)
   o->Render(state);
 }
 
+// Has an overlay a pixel that is not fully transparent? An image overlay is
+// looked through (its palette's alphas, or its own); any other kind counts.
+static bool OverlayHasPixels(const CDVDOverlay& o)
+{
+  if (!o.IsOverlayType(DVDOVERLAY_TYPE_IMAGE))
+    return true;
+  const auto& img = static_cast<const CDVDOverlayImage&>(o);
+  if (img.width <= 0 || img.height <= 0 || img.pixels.empty())
+    return false;
+  if (!img.palette.empty())
+  {
+    bool seen[256] = {};
+    for (const uint8_t idx : img.pixels)
+      seen[idx] = true;
+    for (size_t i = 0; i < img.palette.size() && i < 256; i++)
+      if (seen[i] && ((img.palette[i] >> PIXEL_ASHIFT) & 0xff))
+        return true;
+    return false;
+  }
+  const size_t n = img.pixels.size() / 4;
+  const uint8_t* p = img.pixels.data();
+  for (size_t i = 0; i < n; i++, p += 4)
+  {
+    uint32_t px;
+    memcpy(&px, p, 4);
+    if ((px >> PIXEL_ASHIFT) & 0xff)
+      return true;
+  }
+  return false;
+}
+
+bool CRenderer::HasOverlayPixels(int idx) const
+{
+  std::unique_lock lock(m_section);
+
+  // the disc menu composition: only while it shows something
+  if (!m_presentLatest.empty() && m_presentLatestPixels)
+    return true;
+
+  // the frame's own overlays, as HasVisibleOverlay reads them
+  if (idx < 0 || idx >= NUM_BUFFERS)
+    return false;
+  for (const auto& e : m_buffers[idx])
+  {
+    if (!e.overlay_dvd)
+      continue;
+    const CDVDOverlay& o = *e.overlay_dvd;
+    if (o.IsOverlayType(DVDOVERLAY_TYPE_IMAGE) || o.IsOverlayType(DVDOVERLAY_TYPE_SPU))
+      return true;
+    if ((o.IsOverlayType(DVDOVERLAY_TYPE_TEXT) || o.IsOverlayType(DVDOVERLAY_TYPE_SSA)) &&
+        e.renderedImages != nullptr)
+      return true;
+  }
+  return false;
+}
+
 bool CRenderer::HasVisibleOverlay(int idx) const
 {
   std::unique_lock lock(m_section);
@@ -635,6 +692,7 @@ void CRenderer::PrepareOverlays(int idx)
   {
     m_presentLatestGroup = presentLatest;
     Release(m_presentLatest);
+    m_presentLatestPixels = false;
     if (presentLatest && presentLatest->IsOverlayType(DVDOVERLAY_TYPE_GROUP))
     {
       for (const auto& o : static_cast<CDVDOverlayGroup&>(*presentLatest).m_overlays)
@@ -642,6 +700,8 @@ void CRenderer::PrepareOverlays(int idx)
         SElement e;
         e.overlay_dvd = o;
         m_presentLatest.push_back(e);
+        if (o && !m_presentLatestPixels)
+          m_presentLatestPixels = OverlayHasPixels(*o);
       }
     }
     doMarkDirty = true;

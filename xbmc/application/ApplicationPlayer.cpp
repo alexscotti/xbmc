@@ -994,6 +994,12 @@ bool CApplicationPlayer::HasVisibleOverlay() const
     return false;
 }
 
+bool CApplicationPlayer::HasOverlayPixels() const
+{
+  const std::shared_ptr<const IPlayer> player = GetInternal();
+  return player && player->HasOverlayPixels();
+}
+
 bool CApplicationPlayer::Supports(EINTERLACEMETHOD method) const
 {
   const std::shared_ptr<const IPlayer> player = GetInternal();

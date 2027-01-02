@@ -388,6 +388,7 @@ public:
   void TriggerUpdateResolution() override;
   bool IsRenderingVideo() const override;
   bool HasVisibleOverlay() const override;
+  bool HasOverlayPixels() const override;
   bool IsLiveStream() const override;
   bool IsStreaming() const override;
   bool Supports(EINTERLACEMETHOD method) const override;

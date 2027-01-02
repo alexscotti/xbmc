@@ -124,6 +124,7 @@ public:
    *  (which calls PrepareOverlays). Reads cached state; cheap.
    */
   bool HasVisibleOverlay() const;
+  bool HasOverlayPixels() const; //!< ... with a pixel that is not fully transparent
 
   /*! \brief Give the overlay renderer the player's overlay container so it can
    *  clear a stale overlay plane when the container empties during a stall. */

@@ -175,6 +175,11 @@ namespace OVERLAY {
      *  e.renderedImages reflects the previous frame's state.
      */
     bool HasVisibleOverlay(int idx) const;
+    /*! \brief As HasVisibleOverlay, but a disc menu composition (BD-J
+     *  graphics) counts only while it has a pixel that is not fully
+     *  transparent: many discs keep an empty composition up through the film.
+     */
+    bool HasOverlayPixels(int idx) const;
     void SetVideoRect(CRect &source, CRect &dest, CRect &view);
     void SetStereoMode(const std::string &stereomode);
 
@@ -283,5 +288,6 @@ namespace OVERLAY {
     // overlays, instead of riding on whichever decoded frame it was attached to.
     std::shared_ptr<CDVDOverlay> m_presentLatestGroup;
     std::vector<SElement> m_presentLatest;
+    bool m_presentLatestPixels{false}; //!< it has a pixel that is not fully transparent
   };
 }

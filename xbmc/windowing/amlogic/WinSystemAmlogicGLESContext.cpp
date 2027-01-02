@@ -427,13 +427,13 @@ void CWinSystemAmlogicGLESContext::PresentRender(bool rendered, bool videoLayer)
     const bool windowed = !CServiceBroker::GetWinSystem()->GetGfxContext().IsFullScreenVideo();
     const bool controls = CServiceBroker::GetGUI()->GetWindowManager().HasVisibleControls();
     const auto appPlayer = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
-    const bool overlay = appPlayer && appPlayer->HasVisibleOverlay();
+    const bool overlay = appPlayer && appPlayer->HasOverlayPixels();
     static int said = -1;
     const int now = (windowed ? 1 : 0) | (controls ? 2 : 0) | (overlay ? 4 : 0);
     if (now != said)
     {
       said = now;
-      CLog::Log(LOGINFO, "PresentRender: over the film: not full screen {}, visible controls {}, "
+      CLog::Log(LOGDEBUG, "PresentRender: over the film: not full screen {}, visible controls {}, "
                 "player overlay {}", windowed, controls, overlay);
     }
     aml_dv_gui_on(windowed || controls || overlay);
