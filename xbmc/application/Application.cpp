@@ -1320,11 +1320,15 @@ bool CApplication::OnAction(const CAction &action)
         appPlayer->SetPlaySpeed(1);
       return true;
     }
-    if (!appPlayer->IsPaused())
+    // fast forward and rewind start from pause too, as if play had been pressed first
+    const bool unpaused =
+        (action.GetID() == ACTION_PLAYER_FORWARD || action.GetID() == ACTION_PLAYER_REWIND) &&
+        CPlayerUtils::UnpauseForTrickPlay(appPlayer);
+    if (unpaused || !appPlayer->IsPaused())
     {
       if (action.GetID() == ACTION_PLAYER_FORWARD || action.GetID() == ACTION_PLAYER_REWIND)
       {
-        float playSpeed = appPlayer->GetPlaySpeed();
+        float playSpeed = unpaused ? 1.0f : appPlayer->GetPlaySpeed();
 
         if (action.GetID() == ACTION_PLAYER_REWIND && (playSpeed == 1)) // Enables Rewinding
           playSpeed *= -2;

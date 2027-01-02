@@ -12,6 +12,8 @@
 #include "ServiceBroker.h"
 #include "application/ApplicationPlayer.h"
 #include "cores/playercorefactory/PlayerCoreFactory.h"
+#include "guilib/GUIAudioManager.h"
+#include "guilib/GUIComponent.h"
 #include "music/MusicUtils.h"
 #include "utils/Variant.h"
 #include "video/VideoFileItemClassify.h"
@@ -58,6 +60,21 @@ void CPlayerUtils::AdvanceTempoStep(const std::shared_ptr<CApplicationPlayer>& a
       appPlayer->SetTempo(currentTempo - step);
       break;
   }
+}
+
+bool CPlayerUtils::UnpauseForTrickPlay(const std::shared_ptr<CApplicationPlayer>& appPlayer)
+{
+  // where seeking is refused (a disc menu) so is trick play: stay paused there
+  if (!appPlayer->IsPausedPlayback() || !appPlayer->CanSeek())
+    return false;
+
+  appPlayer->Pause();
+
+  CGUIComponent* gui = CServiceBroker::GetGUI();
+  if (gui)
+    gui->GetAudioManager().Enable(false);
+
+  return true;
 }
 
 std::vector<std::string> CPlayerUtils::GetPlayersForItem(const CFileItem& item)

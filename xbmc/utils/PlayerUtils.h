@@ -29,6 +29,14 @@ public:
                                TempoStepChange change);
 
   /*!
+   \brief Unpause a paused player so that fast forward or rewind can start from it.
+   \param appPlayer The player
+   \return true if it plays now, at speed 1; false, and nothing done, if it was
+           not paused or can't seek, where fast forward and rewind are refused
+   */
+  static bool UnpauseForTrickPlay(const std::shared_ptr<CApplicationPlayer>& appPlayer);
+
+  /*!
    \brief Get the players available for the given file item.
    \param item The item
    \return the players

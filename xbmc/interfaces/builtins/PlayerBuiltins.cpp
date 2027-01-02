@@ -167,9 +167,11 @@ static int PlayerControl(const std::vector<std::string>& params)
   }
   else if (paramlow =="rewind" || paramlow == "forward")
   {
-    if (appPlayer->IsPlaying() && !appPlayer->IsPaused())
+    // from pause too, as if play had been pressed first
+    const bool unpaused = CPlayerUtils::UnpauseForTrickPlay(appPlayer);
+    if (unpaused || (appPlayer->IsPlaying() && !appPlayer->IsPaused()))
     {
-      float playSpeed = appPlayer->GetPlaySpeed();
+      float playSpeed = unpaused ? 1.0f : appPlayer->GetPlaySpeed();
 
       if (paramlow == "rewind" && playSpeed == 1) // Enables Rewinding
         playSpeed *= -2;
