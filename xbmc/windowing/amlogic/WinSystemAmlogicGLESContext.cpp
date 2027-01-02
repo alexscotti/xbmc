@@ -378,6 +378,8 @@ void CWinSystemAmlogicGLESContext::PresentRender(bool rendered, bool videoLayer)
   if (m_guiRepaintFrames > 0)
     CServiceBroker::GetGUI()->GetWindowManager().MarkDirty();
 
+  aml_dv_led_retry();
+
   // Dolby Vision: is anything of ours over the film? A menu or the seek bar
   // (visible controls), a subtitle or another overlay (the player's GUI
   // layer), or a film that does not fill the screen (AMLUtils, aml_dv_gui_on).

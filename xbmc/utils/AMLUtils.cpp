@@ -6,7 +6,6 @@
  *  See LICENSES/README.md for more information.
  */
 
-#include <atomic>
 #include <mutex>
 #include <fcntl.h>
 #include <regex>
@@ -1174,6 +1173,28 @@ unsigned int aml_dv_request_native_output()
   return mode;
 }
 
+static std::atomic<bool> s_dv_led_pending{false};
+static std::chrono::steady_clock::time_point s_dv_led_deadline;
+static std::chrono::steady_clock::time_point s_dv_led_next;
+
+void aml_dv_led_retry()
+{
+  if (!s_dv_led_pending)
+    return;
+  std::unique_lock lock(s_dv_disc_mutex);
+  const auto now = std::chrono::steady_clock::now();
+  if (now < s_dv_led_next)
+    return;
+  s_dv_led_next = now + std::chrono::milliseconds(250);
+  if (now > s_dv_led_deadline)
+  {
+    s_dv_led_pending = false;
+    CLog::Log(LOGINFO, "aml_dv_led_retry: the core did not output DV again - left as it is");
+    return;
+  }
+  aml_dv_apply_led_setting();
+}
+
 void aml_dv_apply_led_setting()
 {
   // The TV-led / player-led setting changed. The link follows it at once: the
@@ -1190,9 +1211,30 @@ void aml_dv_apply_led_setting()
   // or IPT_TUNNEL (TV-led), so that is rewritten too; the policy stays as it is.
   // Only while the core outputs DV: an HDR10/SDR conversion carries no DV
   // signal, and everything else reads the setting at the next decoder open.
+  //
+  // The core may not be outputting DV at this instant though a DV film is on:
+  // the display is away for a hot-plug (the driver drops the DV packet and the
+  // display reads as not DV), and a setting changed then was lost - the link
+  // was re-trained for it once the display was back, the kernel kept the other
+  // form (seen 2027-01-01, a paused film: standard DV's packet over the
+  // 4:2:2 12-bit link, no picture the display could read). So with the core
+  // enabled the change is kept and made when it can be (aml_dv_led_retry,
+  // each frame presented), for half a minute.
   std::unique_lock lock(s_dv_disc_mutex);
   if (!aml_dv_core_outputs_dv() || !aml_display_support_dv())
+  {
+    if (aml_dv_core_enabled())
+    {
+      if (!s_dv_led_pending.exchange(true))
+      {
+        s_dv_led_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        CLog::Log(LOGINFO, "aml_dv_apply_led_setting: the core is not outputting DV now - "
+                  "the kernel is brought to the setting when it is");
+      }
+    }
     return;
+  }
+  s_dv_led_pending = false;
 
   const bool playerLed = aml_dv_player_led();
   CSysfsPath ll_policy{"/sys/module/aml_media/parameters/dolby_vision_ll_policy"};

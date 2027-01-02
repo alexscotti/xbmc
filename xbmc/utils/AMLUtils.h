@@ -217,6 +217,12 @@ unsigned int aml_dv_request_native_output();
 // The TV-led / player-led setting changed: bring the kernel's LL policy (and,
 // under FORCE, its output mode) to it while DV is on the wire.
 void aml_dv_apply_led_setting();
+/*!
+ * \brief A TV-led / player-led change that could not be made when the setting
+ * changed (the display was away) is made once the core outputs DV again.
+ * Called for each frame presented; does nothing when none is waiting.
+ */
+void aml_dv_led_retry();
 void aml_dv_set_vs10_mode(unsigned int mode);
 // Resolve the stored "Dolby Vision" VS10 option (IPT) to the tunnel form the
 // current TV-led / player-led output setting actually needs.
