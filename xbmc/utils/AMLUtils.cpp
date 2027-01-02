@@ -1408,6 +1408,23 @@ void aml_dv_set_vs10_mode(unsigned int mode)
             __FUNCTION__, mode, (mode + 1) % 6);
 }
 
+void aml_dv_gui_on(bool on)
+{
+  static int last = -1;
+
+  if (last == (on ? 1 : 0))
+    return;
+  last = on ? 1 : 0;
+
+  // Absent on kernels without the patch.
+  CSysfsPath param{"/sys/module/aml_media/parameters/dolby_vision_gui_on"};
+  if (!param.Exists())
+    return;
+  param.Set(on ? "Y" : "N");
+  CLog::Log(LOGDEBUG, "AMLUtils::{} - {} over the film", __FUNCTION__,
+            on ? "something of ours" : "nothing of ours");
+}
+
 void aml_dv_apply_graphics_from_sink()
 {
   // Kernel patch 0015: with the upstream sink min/max flag on, N keeps the DV

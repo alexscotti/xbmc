@@ -378,6 +378,13 @@ void CWinSystemAmlogicGLESContext::PresentRender(bool rendered, bool videoLayer)
   if (m_guiRepaintFrames > 0)
     CServiceBroker::GetGUI()->GetWindowManager().MarkDirty();
 
+  // Dolby Vision: is anything of ours over the film? A menu or the seek bar
+  // (visible controls), a subtitle or another overlay (the player's GUI
+  // layer), or a film that does not fill the screen (AMLUtils, aml_dv_gui_on).
+  aml_dv_gui_on(!CServiceBroker::GetWinSystem()->GetGfxContext().IsFullScreenVideo() ||
+                CServiceBroker::GetGUI()->GetWindowManager().HasVisibleControls() ||
+                CServiceBroker::GetDataCacheCore().GetGuiRender());
+
   SetVSync(true);
   if (rendered)
   {

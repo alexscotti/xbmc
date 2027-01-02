@@ -227,6 +227,15 @@ void aml_dv_apply_target_overrides(unsigned int mode);
 void aml_dv_set_hdr10_osd_brightness(int nits);
 // Push SETTING_COREELEC_AMLOGIC_DV_GUI_SINK_PEAK to the kernel (read per frame).
 void aml_dv_apply_graphics_from_sink();
+
+/*!
+ * \brief Tell the kernel whether Kodi has anything on screen over the film (a
+ * menu, the seek bar, a subtitle). A display shows nothing outside the active
+ * area a Dolby Vision picture's metadata names (the film's black bars), so
+ * while this is on the kernel sends metadata that names the whole frame
+ * (dolby_vision_gui_on, common_drivers patch 0021). Written only on a change.
+ */
+void aml_dv_gui_on(bool on);
 // Dolby Vision VSVDB max-luminance override: patch the display's advertised v2
 // VSVDB block and inject it via aml_media force_vsvdb/vsvdb_data. apply() reads
 // the settings and enables/disables accordingly; clear() disables injection.
